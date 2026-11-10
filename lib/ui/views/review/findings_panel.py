@@ -79,6 +79,16 @@ def render_for_photo(ctx: dict, photo: dict) -> None:
     context so :func:`render_findings_table` can prefer them for unedited rows
     (preserves the vision model's structured interpretation).
     """
+    # Unsaved edits are held, not thrown away, when the view moves on
+    # (another photo, a rotation, a refresh), and come back, still marked
+    # unsaved, when this photo is shown again.
+    unsaved = ctx.setdefault("findings_unsaved", {})
+    shown = ctx.get("findings_key")
+    if shown is not None and ctx["findings_dirty"]["value"]:
+        unsaved[shown] = list(ctx["findings_buffer"])
+    key = ((ctx.get("selected") or {}).get("short"), photo.get("filename"))
+    ctx["findings_key"] = key
+
     ex = photo.get("extraction")
     ctx["findings_photo_type"] = photo.get("type")
     ctx["findings_buffer"].clear()
@@ -89,8 +99,49 @@ def render_for_photo(ctx: dict, photo: dict) -> None:
     else:
         ctx["findings_saved"] = []
     ctx["findings_dirty"]["value"] = False
+    if key in unsaved:
+        ctx["findings_buffer"][:] = unsaved.pop(key)
+        ctx["findings_dirty"]["value"] = True
     update_header(ctx)
     render_findings_table(ctx)
+
+
+def findings_from_rows(saved_findings, rows, parse) -> tuple:
+    """The findings to save from the edited rows: ``(findings, warnings)``.
+
+    A row whose text is unchanged keeps its saved finding, so the vision
+    model's structured reading of it is not replaced by a re-parse of the
+    text. Rows are matched to saved findings by their text, not their
+    position: deleting a row must not shift the others onto the wrong
+    finding. A finding the model gave no text for shows as an empty row
+    and is kept. Edited rows are parsed with ``parse``; ones that fail are
+    reported in the warnings.
+    """
+    unused: dict = {}
+    for f in saved_findings or []:
+        if f is not None:
+            unused.setdefault((f.raw_text or "").strip(), []).append(f)
+    findings, warnings = [], []
+    for raw in rows:
+        raw = (raw or "").strip()
+        if unused.get(raw):
+            findings.append(unused[raw].pop(0))
+            continue
+        if not raw:
+            continue
+        try:
+            findings.append(parse(raw))
+        except Exception:
+            warnings.append(f"Parse error: {raw}")
+    return findings, warnings
+
+
+def forget_unsaved(ctx: dict, short: str) -> None:
+    """Drop unsaved edits held for a joint whose photos were just read
+    again: they describe findings that have been replaced."""
+    unsaved = ctx.get("findings_unsaved") or {}
+    for key in [k for k in unsaved if k[0] == short]:
+        del unsaved[key]
 
 
 def render_findings_table(ctx: dict) -> None:

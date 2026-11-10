@@ -541,6 +541,13 @@ def wire(state: AppState, ctx: dict):
         else:
             return
 
+        # Auto-rotated photos are not read yet: they hold no findings, and
+        # saving them would replace the findings already on disk. The edit
+        # stays in memory until Extract reads them.
+        if short in ctx.get("prepared_for_extract", set()):
+            photo_panel.render(state, ctx)
+            return
+
         # Persist + re-render. Joint # uses oninput (every keystroke),
         # so this fires often — save_extraction is a single JSON write
         # and inexpensive enough for that, and surfacing the staleness
@@ -688,6 +695,7 @@ def wire(state: AppState, ctx: dict):
         js = state.get_joint(short)
         joint_dir = state.project.project_root / short
         ctx["findings_dirty"]["value"] = False
+        findings_panel.forget_unsaved(ctx, short)
         ctx["btn_reextract_all"].classes(add="is-loading")
         await asyncio.sleep(0.03)
         try:
@@ -777,30 +785,10 @@ def wire(state: AppState, ctx: dict):
         # that haven't set riser_model.
         spec = get_spec(state.project.riser_model) if state.project else None
 
-        new_findings = []
-        warnings = []
-        # Honor the model's structured interpretation for rows the
-        # user didn't change (their raw text still matches the saved
-        # raw_text). Re-parse only the edited rows so unparseable
-        # edits surface as warnings.
-        saved_list = list(ex.findings or [])
-        buf = ctx["findings_buffer"]
-        for i, raw in enumerate(buf):
-            raw = (raw or "").strip()
-            if not raw:
-                continue
-            saved = None
-            if i < len(saved_list):
-                cand = saved_list[i]
-                if cand is not None and raw == (cand.raw_text or "").strip():
-                    saved = cand
-            if saved is not None:
-                new_findings.append(saved)
-                continue
-            try:
-                new_findings.append(parse_finding(raw, spec=spec))
-            except Exception:
-                warnings.append(f"Parse error: {raw}")
+        new_findings, warnings = findings_panel.findings_from_rows(
+            ex.findings, ctx["findings_buffer"],
+            lambda raw: parse_finding(raw, spec=spec),
+        )
 
         ex.findings = new_findings
         save_extraction(state.project, short, js.photos)

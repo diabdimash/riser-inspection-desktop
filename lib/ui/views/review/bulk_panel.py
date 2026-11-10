@@ -43,6 +43,7 @@ Public API:
 import asyncio
 import logging
 import os
+from pathlib import Path
 from datetime import datetime
 
 from nicegui import ui
@@ -51,6 +52,7 @@ from ...state import AppState, save_extraction, load_extraction, reconcile_photo
 from ...services.extraction import extract_one_photo, lazy_load_joint_photos
 from ...services.sheets import generate_joint_sheets
 from ....extraction import extract_from_image
+from . import findings_panel
 from ....config import NO_API_KEY, vision_api_key
 
 logger = logging.getLogger(__name__)
@@ -469,7 +471,20 @@ async def do_bulk_extract(state: AppState, ctx: dict) -> None:
                 and short in ctx.get("prepared_for_extract", set())
             )
             if already_prepared:
-                photos = js.photos
+                # Read only the photos that are new, replaced or failed
+                # before, from their auto-rotated copies. Photos already
+                # read and unchanged keep their saved findings, including
+                # any corrections: re-reading them would overwrite those
+                # corrections and pay for the photos again.
+                joint_dir = state.project.project_root / short
+                saved = await loop.run_in_executor(
+                    None, load_extraction, state.project, short
+                ) or []
+                plan = await loop.run_in_executor(
+                    None, reconcile_photos, joint_dir, saved
+                )
+                wanted = {Path(f).name for f in plan["to_extract"]}
+                photos = [p for p in js.photos if p.get("filename") in wanted]
                 for pi, p in enumerate(photos):
                     ctx["bulk_progress"].content = (
                         f'<span style="margin-left:auto;'
@@ -498,8 +513,14 @@ async def do_bulk_extract(state: AppState, ctx: dict) -> None:
                         p["extraction"] = None
                         p["type"] = "ERROR"
                         p["error"] = str(e)
+                photos = sorted(
+                    plan["keep"] + photos + plan["missing"],
+                    key=lambda p: p["filename"],
+                )
+                js.photos = photos
                 ctx.get("prepared_for_extract", set()).discard(short)
                 save_extraction(state.project, short, photos)
+                findings_panel.forget_unsaved(ctx, short)
                 state.invalidate(short)
             else:
                 joint_dir = state.project.project_root / short
@@ -553,6 +574,7 @@ async def do_bulk_extract(state: AppState, ctx: dict) -> None:
                 js.photos = photos
                 ctx.get("prepared_for_extract", set()).discard(short)
                 save_extraction(state.project, short, photos)
+                findings_panel.forget_unsaved(ctx, short)
                 state.invalidate(short)
 
         ctx["bulk_progress"].content = (
