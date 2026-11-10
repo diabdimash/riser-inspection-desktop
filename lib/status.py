@@ -170,6 +170,54 @@ def write_merit_marker(
     cache_bus.invalidate(short_number)
 
 
+def _pending_path(output_root: Path, short_number: str) -> Path:
+    from .output_paths import merit_json_write_path
+    marker = merit_json_write_path(output_root, short_number)
+    return marker.with_name(f"MERIT_{short_number}.pending.json")
+
+
+def write_pending_upload(output_root: Path, short_number: str, inspection_id: str, riser_id: str):
+    """Record that an inspection was created in Merit for this joint but
+    not saved yet. Written right after Merit creates it, removed once the
+    save succeeds. While it exists the joint is not uploaded again
+    automatically: a second upload would leave another inspection in Merit.
+
+    Path: ``output_root/<short>/technical/MERIT_<short>.pending.json``.
+    Delete it (after checking the inspection in Merit) to allow a new upload.
+    """
+    path = _pending_path(output_root, short_number)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "inspection_id": inspection_id,
+                "riser_id": riser_id,
+                "started_at": datetime.now().isoformat(),
+                "short_number": short_number,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+
+def read_pending_upload(output_root: Path, short_number: str) -> Optional[Dict]:
+    """The unfinished upload recorded for this joint, if any."""
+    path = _pending_path(output_root, short_number)
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {"inspection_id": "", "path": str(path)}
+
+
+def clear_pending_upload(output_root: Path, short_number: str) -> None:
+    path = _pending_path(output_root, short_number)
+    if path.exists():
+        path.unlink()
+
+
 def read_merit_marker(
     output_root: Path,
     short_number: str,

@@ -90,10 +90,28 @@ async def do_upload(ctx: dict):
     if not selected:
         ui.notify("Select joints to upload", type="warning")
         return
+    # One upload at a time: a second click while one is running would
+    # create a second inspection in Merit for every joint.
+    if ctx.get("uploading"):
+        ui.notify("An upload is already running", type="warning")
+        return
+    ctx["uploading"] = True
+    try:
+        await _upload_selected(ctx, state, selected)
+    finally:
+        ctx["uploading"] = False
+
+
+async def _upload_selected(ctx: dict, state, selected: list):
+    """Upload each selected joint, one after another (see do_upload)."""
 
     from ....merit.client import MeritClient
     from ....merit.payload import build_merit_payload
-    from ....status import write_merit_marker, read_merit_marker
+    from ....status import (
+        write_merit_marker, read_merit_marker,
+        write_pending_upload, read_pending_upload, clear_pending_upload,
+    )
+    from ...widgets.sheet_preview import is_findings_stale
     from ....writer import read_filled_sheet
     from ....riser_model import get_riser_model
 
@@ -178,35 +196,77 @@ async def do_upload(ctx: dict):
                 )
                 continue
 
+            # An earlier upload created an inspection in Merit and did not
+            # finish: uploading again would leave a second one there.
+            pending = read_pending_upload(state.project.output_dir, short)
+            if pending is not None:
+                piid = pending.get("inspection_id") or "?"
+                set_error(pill, action, row, "Unfinished earlier upload")
+                ui.notify(
+                    f"{short}: an earlier upload created inspection {piid} in "
+                    f"Merit and did not finish. Check it in Merit, then delete "
+                    f"technical/MERIT_{short}.pending.json to upload again.",
+                    type="negative", multi_line=True, timeout=0, close_button=True,
+                )
+                continue
+
+            # The sheets are what is sent: they must be newer than the last
+            # saved correction, exist, and hold values.
+            if is_findings_stale(state, short):
+                set_error(pill, action, row, "Sheets older than the findings")
+                ui.notify(
+                    f"{short}: findings were changed after the sheets were "
+                    f"generated. Regenerate the sheets, then upload.",
+                    type="negative",
+                )
+                continue
+            m = state.project.riser_model
+            # Locate the xlsx files: new layout (spreadsheets/) first,
+            # legacy joint root as fallback so older joints still upload.
+            from ....output_paths import spreadsheets_dir, joint_dir as _joint_dir
+            new_jdir = spreadsheets_dir(state.project.output_dir, short)
+            legacy_jdir = _joint_dir(state.project.output_dir, short)
+
+            def _xlsx(fn):
+                p = new_jdir / fn
+                if p.exists():
+                    return p
+                return legacy_jdir / fn
+
+            # One lookup for the model's canonical name and all three
+            # sheet configs. The canonical name ("FT-H" → "FTH") is
+            # what the merit payload validator expects.
+            rm = get_riser_model(m)
+            box_cfg = rm.config("Box")
+            pin_cfg = rm.config("Pin")
+            mt_cfg = rm.config("MainTube")
+            filled = {
+                "BOX": read_filled_sheet(_xlsx(f"BOX_{short}.xlsx"), box_cfg),
+                "PIN": read_filled_sheet(_xlsx(f"PIN_{short}.xlsx"), pin_cfg),
+                "MAIN_TUBE": read_filled_sheet(_xlsx(f"MAIN_TUBE_{short}.xlsx"), mt_cfg),
+            }
+            empty = [t for t, f in filled.items() if f is None or not f.cell_values]
+            if empty:
+                set_error(pill, action, row, f"Sheet missing or empty: {', '.join(empty)}")
+                ui.notify(
+                    f"{short}: {', '.join(empty)} sheet missing or empty. "
+                    f"Regenerate the sheets, then upload.",
+                    type="negative",
+                )
+                continue
+
             try:
                 tmpl = await asyncio.get_event_loop().run_in_executor(
                     None, client.create_inspection, rid, "standard")
                 iid = tmpl["data"]["inspection"]["id"]
-                m = state.project.riser_model
-                # Locate the xlsx files: new layout (spreadsheets/) first,
-                # legacy joint root as fallback so older joints still upload.
-                from ....output_paths import spreadsheets_dir, joint_dir as _joint_dir
-                new_jdir = spreadsheets_dir(state.project.output_dir, short)
-                legacy_jdir = _joint_dir(state.project.output_dir, short)
-
-                def _xlsx(fn):
-                    p = new_jdir / fn
-                    if p.exists():
-                        return p
-                    return legacy_jdir / fn
-
-                # One lookup for the model's canonical name and all three
-                # sheet configs. The canonical name ("FT-H" → "FTH") is
-                # what the merit payload validator expects.
-                rm = get_riser_model(m)
-                box_cfg = rm.config("Box")
-                pin_cfg = rm.config("Pin")
-                mt_cfg = rm.config("MainTube")
+                # Recorded before anything else can fail, so an unfinished
+                # upload is never retried into a second inspection.
+                write_pending_upload(state.project.output_dir, short, iid, rid)
                 payload = build_merit_payload(
                     tmpl,
-                    read_filled_sheet(_xlsx(f"BOX_{short}.xlsx"), box_cfg),
-                    read_filled_sheet(_xlsx(f"PIN_{short}.xlsx"), pin_cfg),
-                    read_filled_sheet(_xlsx(f"MAIN_TUBE_{short}.xlsx"), mt_cfg),
+                    filled["BOX"],
+                    filled["PIN"],
+                    filled["MAIN_TUBE"],
                     box_cfg,
                     pin_cfg,
                     mt_cfg,
@@ -218,6 +278,7 @@ async def do_upload(ctx: dict):
                 write_merit_marker(
                     state.project.output_dir, short, iid, rid
                 )
+                clear_pending_upload(state.project.output_dir, short)
                 state.invalidate(short)
                 if pill:
                     pill.content = status_pill("uploaded")

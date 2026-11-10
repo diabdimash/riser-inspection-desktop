@@ -183,7 +183,9 @@ class MeritClient:
             "_": _timestamp(),
         }
 
-        data = self._get(url, params=params)
+        # Never retried: each call creates an inspection in Merit, so a
+        # request that timed out may already have made one.
+        data = self._get(url, params=params, retry=False)
         if not data or "data" not in data:
             raise MeritAPIError(
                 f"Failed to create inspection for riser {riser_id}",
@@ -211,23 +213,12 @@ class MeritClient:
                                 .get("inspection", {})
                                 .get("id", "?"))
 
-        # Save payload to disk for debugging
-        import json
-        debug_path = Path(f"merit_payload_{inspection_id[:8]}.json")
-        try:
-            debug_path.write_text(json.dumps(payload, indent=2, default=str),
-                                  encoding="utf-8")
-            logger.info("Payload saved to %s", debug_path)
-        except Exception:
-            pass
-
         url = f"{self.base_url}/saveInspection"
         data = self._post(url, json=payload)
 
         if data is None:
             raise MeritAPIError(
-                f"saveInspection failed for {inspection_id}. "
-                f"Debug payload: {debug_path}",
+                f"saveInspection failed for {inspection_id}.",
                 endpoint="saveInspection",
             )
 
@@ -272,15 +263,15 @@ class MeritClient:
     # Internal HTTP helpers (retries + error handling)
     # ------------------------------------------------------------------
 
-    def _get(self, url: str, **kwargs) -> Optional[Dict]:
-        """GET with retries. Returns parsed JSON or None."""
-        return self._request("GET", url, **kwargs)
+    def _get(self, url: str, retry: bool = True, **kwargs) -> Optional[Dict]:
+        """GET, with retries unless ``retry`` is False. Returns parsed JSON or None."""
+        return self._request("GET", url, retry=retry, **kwargs)
 
     def _post(self, url: str, **kwargs) -> Optional[Dict]:
         """POST with retries. Returns parsed JSON or None."""
         return self._request("POST", url, **kwargs)
 
-    def _request(self, method: str, url: str, **kwargs) -> Optional[Dict]:
+    def _request(self, method: str, url: str, retry: bool = True, **kwargs) -> Optional[Dict]:
         """Make an HTTP request with exponential backoff retries.
 
         Retries on:
@@ -299,7 +290,8 @@ class MeritClient:
         kwargs.setdefault("timeout", self.auth.timeout)
 
         last_error = None
-        for attempt in range(1, MAX_RETRIES + 1):
+        attempts = MAX_RETRIES if retry else 1
+        for attempt in range(1, attempts + 1):
             try:
                 resp = self.auth.session.request(method, url, **kwargs)
 
@@ -332,10 +324,11 @@ class MeritClient:
                 if resp.status_code >= 500:
                     logger.warning(
                         "%s %s → HTTP %d (attempt %d/%d)",
-                        method, url, resp.status_code, attempt, MAX_RETRIES,
+                        method, url, resp.status_code, attempt, attempts,
                     )
                     last_error = f"HTTP {resp.status_code}"
-                    time.sleep(RETRY_BACKOFF ** attempt)
+                    if attempt < attempts:
+                        time.sleep(RETRY_BACKOFF ** attempt)
                     continue
 
                 # Success — parse JSON
@@ -359,11 +352,11 @@ class MeritClient:
                 logger.error("Request error on %s %s: %s", method, url, e)
                 return None
 
-            if attempt < MAX_RETRIES:
+            if attempt < attempts:
                 time.sleep(RETRY_BACKOFF ** attempt)
 
         logger.error("Failed after %d attempts: %s %s (%s)",
-                     MAX_RETRIES, method, url, last_error)
+                     attempts, method, url, last_error)
         return None
 
 
