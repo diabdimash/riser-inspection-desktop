@@ -1,8 +1,10 @@
-anthropic>=0.30.0
-nicegui>=2.0.0
-openpyxl>=3.1.0
-Pillow>=10.0.0
-pytesseract>=0.3.10
-python-dotenv>=1.0.0
-requests>=2.31.0
-pytest>=8.0.0
+# Exact versions the app is known to work with. Change one at a time and
+# run the tests (python -m pytest) before using the app on a project.
+anthropic==0.91.0
+nicegui==2.22.1
+openpyxl==3.1.5
+Pillow==11.2.1
+pytesseract==0.3.13
+python-dotenv==1.1.0
+requests==2.32.3
+pytest==9.1.1
