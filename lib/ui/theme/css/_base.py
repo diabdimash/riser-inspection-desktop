@@ -577,8 +577,11 @@ table.tbl tbody tr:last-child td { border-bottom: 0; }
 .lg-item { display: inline-flex; align-items: center; gap: 5px; }
 .lg-lbl { color: var(--muted); }
  
-/* "Synced HH:MM" hint next to the Refresh button. */
-.synced-hint { font-size: 11px; color: var(--muted); margin-left: 8px; white-space: nowrap; align-self: center; }
+/* "Synced HH:MM" hint, pinned to the right end of the project strip:
+   taken out of the layout so it never shifts the strip or the header. */
+.project-strip { position: relative; }
+.synced-slot { position: absolute; right: 24px; top: 50%; transform: translateY(-50%); }
+.synced-hint { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .synced-hint.warn { color: #92400e; cursor: default; }
  
 .cond {

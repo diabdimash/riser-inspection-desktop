@@ -119,12 +119,6 @@ def _build_ui():
                     '<span>Refresh</span>'
                     '</span>'
                 )
-            # "Synced HH:MM" hint — when the status cache was last warmed.
-            # The overview (counts, pills, rail) is read from that cache,
-            # so this tells the user how fresh it is and that Refresh
-            # re-scans. External changes (teammates on Drive) aren't
-            # auto-detected; this keeps that honest.
-            synced_label = ui.html('<span class="synced-hint"></span>')
 
     # ---- Project strip ----
     project_strip = ui.element("div").classes("project-strip")
@@ -133,6 +127,13 @@ def _build_ui():
             'No project loaded — paste a folder path above or click Browse, '
             'then press Load'
         ).classes("project-strip-inner empty")
+        # "Synced HH:MM" hint — when the status cache was last warmed.
+        # The overview (counts, pills, rail) is read from that cache,
+        # so this tells the user how fresh it is and that Refresh
+        # re-scans. External changes (teammates on Drive) aren't
+        # auto-detected; this keeps that honest. Pinned to the strip's
+        # right end, out of the layout, so it never moves anything else.
+        synced_label = ui.html('<span class="synced-hint"></span>').classes("synced-slot")
 
     # ---- Tab bar ----
     panels: dict = {}
