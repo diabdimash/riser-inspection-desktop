@@ -4,13 +4,17 @@ Riser photos arrive at arbitrary rotations depending on how the inspector
 held the camera. The vision model reads painted markings far more reliably
 when the text is upright, so every photo is auto-rotated on the way in.
 
-Tesseract is an optional dependency: if it isn't installed, detection
-returns 0 (no rotation) rather than failing, so the app still runs — the
-extraction is just more likely to misread a sideways photo.
+Tesseract OCR is required for this: without it detection returns 0 (no
+rotation) so the app still runs, but sideways photos are read sideways
+and misread. It is looked for on the PATH and then in the folders the
+Windows installer uses, which it does not add to the PATH by itself.
+The app warns when a project is loaded if Tesseract cannot be found.
 
 Previously lived in ``lib/batch.py``; it was the only part of that module
 still in use once the batch UI was retired.
 """
+
+import os
 
 from PIL import Image
 
@@ -19,18 +23,44 @@ _ROTATION_KEYWORDS = {"BOX", "PIN", "RH", "MT", "LP", "H1", "H2",
 
 _TESSERACT_AVAILABLE = None
 
+# Where the Windows installer puts Tesseract.
+_WINDOWS_INSTALLS = (
+    r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+    r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+    os.path.expandvars(r"%LOCALAPPDATA%\Programs\Tesseract-OCR\tesseract.exe"),
+)
+
 
 def _check_tesseract():
     global _TESSERACT_AVAILABLE
     if _TESSERACT_AVAILABLE is not None:
         return _TESSERACT_AVAILABLE
+    _TESSERACT_AVAILABLE = False
     try:
         import pytesseract
+    except ImportError:
+        return False
+    try:
         pytesseract.get_tesseract_version()
         _TESSERACT_AVAILABLE = True
+        return True
     except Exception:
-        _TESSERACT_AVAILABLE = False
+        pass
+    for path in _WINDOWS_INSTALLS:
+        if os.path.isfile(path):
+            pytesseract.pytesseract.tesseract_cmd = path
+            try:
+                pytesseract.get_tesseract_version()
+                _TESSERACT_AVAILABLE = True
+                break
+            except Exception:
+                continue
     return _TESSERACT_AVAILABLE
+
+
+def tesseract_found() -> bool:
+    """Whether photos can be turned upright before reading."""
+    return _check_tesseract()
 
 
 def detect_text_rotation(image: Image.Image) -> int:

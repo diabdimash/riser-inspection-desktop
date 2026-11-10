@@ -8,13 +8,16 @@ Runs on your own computer and opens in the browser.
 
 1. Install Python from python.org (tested with 3.13). Tick "Add python.exe
    to PATH" in the installer.
-2. Make a file called `.env` in this folder with the vision API key in it:
+2. Install Tesseract OCR. It is required: the app uses it to turn each photo
+   the right way up before reading it, and a sideways photo gets misread.
+   Use the Windows installer from https://github.com/UB-Mannheim/tesseract/wiki
+   and keep the default folder (`C:\Program Files\Tesseract-OCR`); the app
+   finds it there. `Start.bat` and the app both warn you if it's missing.
+3. Make a file called `.env` in this folder with the vision API key in it:
 
        ANTHROPIC_API_KEY=your-key-here
 
    Never share or commit this file.
-3. Optional: install Tesseract OCR. With it the app turns sideways photos
-   upright before reading them. Without it photos are read as they are.
 
 ## Starting it
 

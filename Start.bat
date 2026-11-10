@@ -35,6 +35,16 @@ if errorlevel 1 (
 
 if /i "%~1"=="--setup-only" exit /b 0
 
+"%PY%" -c "import sys; from lib.image_prep import tesseract_found; sys.exit(0 if tesseract_found() else 1)"
+if errorlevel 1 (
+    echo.
+    echo WARNING: Tesseract OCR is not installed. Photos will not be turned
+    echo upright before they are read, and sideways markings get misread.
+    echo Install it first ^(see README.md^), then start the app again.
+    echo.
+    pause
+)
+
 if not exist ".env" (
     echo.
     echo Note: there is no .env file with the vision API key, so photos

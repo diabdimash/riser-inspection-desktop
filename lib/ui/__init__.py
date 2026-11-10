@@ -595,6 +595,18 @@ def _build_ui():
         notif.message = "Building views…"
         return notif
 
+    def _warn_no_tesseract():
+        """Without Tesseract photos are not turned upright before they are
+        read, and sideways markings are misread: say so plainly."""
+        from ..image_prep import tesseract_found
+        if not tesseract_found():
+            ui.notify(
+                "Tesseract OCR is not installed, so photos will not be turned "
+                "upright before they are read. Install it (see README) and "
+                "restart the app.",
+                type="negative", multi_line=True, timeout=0, close_button=True,
+            )
+
     def _warn_unscanned():
         """Say which joints Drive did not answer for, so they are not
         mistaken for joints with no photos."""
@@ -686,6 +698,7 @@ def _build_ui():
             _update_synced()
             ui.notify("Project loaded", type="positive")
             _warn_unscanned()
+            _warn_no_tesseract()
 
         except Exception as e:
             ui.notify(f"Error: {e}", type="negative")
