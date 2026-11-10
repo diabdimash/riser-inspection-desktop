@@ -1,26 +1,8 @@
-"""Dashboard tab — KPIs, project progress, joints listing.
+"""Dashboard tab: KPIs, project progress, joints table.
 
-Joints panel renders the entire table as a single ui.html block (valid
-HTML, instant render). Sort clicks are bridged via the JS
-``emitEvent`` → ``ui.on`` event channel.
-
-Composition:
-
-* :func:`build_dashboard` builds the layout and populates a ``ctx``
-  dict with UI element refs, view-local mutable state, and pure
-  helper callables.
-* Each event handler is imported from :mod:`handlers` and attached
-  inline to the right element / event during layout build. This is
-  the pattern that NiceGUI + Quasar reactive bindings need —
-  ``q-checkbox`` ``update:model-value`` listeners must be present
-  before the menu is finalised.
-* ``build_dashboard`` returns the no-arg ``refresh()`` callback the
-  top-level shell uses on project reload.
-
-Pure HTML builders (``_kpi_cards``, ``_progress_panel``,
-``_build_table_html``, ``_filter_and_sort``, ``_compute_rows``) live
-at the bottom of this file — they don't touch state or events so
-keeping them with the layout is fine.
+The joints table is one ui.html block, sort clicks and filter typing come
+back through JS emitEvent and ui.on. Handlers from handlers.py are attached
+inline during the layout build, otherwise the Quasar checkbox bindings don't fire.
 """
 
 import logging
@@ -53,7 +35,7 @@ _STATUS_ORDER = {"uploaded": 0, "generated": 1, "extracted": 2,
 
 
 def build_dashboard(state: AppState):
-    """Build the dashboard tab. Returns a no-arg ``refresh()`` callback."""
+    """Build the dashboard tab. Returns a no-arg refresh()."""
 
     ctx: dict = {
         "view_state": {"sort_col": "short", "sort_dir": "asc", "filter": ""},
@@ -62,7 +44,7 @@ def build_dashboard(state: AppState):
             "uploaded": True, "sheets": True, "extracted": True,
             "ready": True, "none": True,
         },
-        # Pure helpers exposed to handlers.
+        # pure helpers the handlers use
         "build_kpi_cards":      _kpi_cards,
         "build_progress_panel": _progress_panel,
         "build_table_html":     _build_table_html,
@@ -88,14 +70,14 @@ def build_dashboard(state: AppState):
                 '<span class="sub">No project loaded</span>'
             )
             with ui.element("div").classes("right"):
-                # Raw <input> so it inherits the .input class height
-                # exactly (28px) instead of fighting q-input's wrapper.
+                # raw <input> so it gets the .input height (28px) instead of
+                # fighting q-input's wrapper
                 ui.html(
                     '<input class="input" placeholder="Filter joints…" '
                     'oninput="emitEvent(\'dash_filter\', this.value)" '
                     'style="width:220px;height:28px;">'
                 )
-                # Filter button — opens a menu with status checkboxes
+                # filter button, opens a menu with status checkboxes
                 btn_filter = ui.button() \
                     .props("flat dense no-caps").classes("btn sm flat")
                 with btn_filter:
@@ -118,11 +100,8 @@ def build_dashboard(state: AppState):
                         for skey in ["uploaded", "sheets", "extracted",
                                      "ready", "none"]:
                             with ui.element("div").classes("filter-menu-row"):
-                                # Pass the change callback to the
-                                # constructor — newer NiceGUI versions
-                                # don't fire .on("update:model-value")
-                                # for value-element changes; on_change
-                                # is the documented + reliable path.
+                                # pass on_change to the constructor, newer NiceGUI
+                                # doesn't fire .on("update:model-value") for these
                                 cb = ui.checkbox(
                                     STAGE_LABEL[skey], value=True,
                                     on_change=lambda e, k=skey:
@@ -184,14 +163,11 @@ def build_dashboard(state: AppState):
     return lambda: h.refresh(ctx, state)
 
 
-# =====================================================================
-# HTML builders — pure (no state, no events, just data → string)
-# =====================================================================
+# --- HTML builders (pure, no state or events) ---
 
 def _legend_html() -> str:
-    """Decoder strip shown above the Joints table: what the B / P badges
-    mean and what each colour signals. Uses the real ``.side-badge``
-    swatches so the legend and the table always agree on colour."""
+    """Legend above the joints table: what the B / P badges and colours mean.
+    Uses the real .side-badge swatches so it always matches the table."""
     swatches = [
         ("none", "Empty"),
         ("ready", "Photos in"),
@@ -361,18 +337,10 @@ def _label_for(col: str) -> str:
 
 
 def _natural_key(value):
-    """Human/natural sort key for alphanumeric joint IDs and serials.
+    """Natural sort key for joint IDs and serials ("2" < "10", "PAR-29" < "PAR-100").
 
-    Splits a string into alternating text/number chunks so numbers
-    compare as numbers, not characters:
-
-        "2" < "10" < "100"        (not "10" < "100" < "2")
-        "PAR-29" < "PAR-100" < "PAR-100B"
-
-    ``re.split`` on ``(\\d+)`` always yields text at even indices and
-    digit-runs at odd indices, so every key has str at even positions
-    and int at odd positions — making all keys mutually comparable
-    regardless of how many number groups a given ID has.
+    Splitting on digit runs puts str at even positions and int at odd ones,
+    so any two keys compare fine.
     """
     return [
         int(tok) if tok.isdigit() else tok.lower()
@@ -396,14 +364,13 @@ def _filter_and_sort(rows: list, view_state: dict) -> list:
         if col == "status":
             return r.get("stage_order", 99)
         if col == "attention":
-            # Group most-urgent first: the row's top-priority qualifier
-            # rank (warn < extract < review < pending), 9 when clean.
+            # most urgent first by top qualifier rank
+            # (warn < extract < review < pending), 9 when clean
             quals = r["view"].get("qualifiers", [])
             ranks = {"warn": 0, "extract": 1, "review": 2, "pending": 3}
             return min((ranks.get(q["kind"], 9) for q in quals), default=9)
-        # Last action: always a float so None and datetimes are
-        # mutually comparable (returning "" here for None while other
-        # rows returned a timestamp used to crash the sort).
+        # always a float so None and datetimes compare, returning "" for None
+        # crashed the sort
         if col == "last":
             v = r.get("last")
             return v.timestamp() if v else 0.0
@@ -411,9 +378,7 @@ def _filter_and_sort(rows: list, view_state: dict) -> list:
         # Numeric columns (photos / findings / max_cond) sort as numbers.
         if isinstance(v, (int, float)):
             return v
-        # Text columns (short / serial) sort NATURALLY: "2" before "10"
-        # before "100", and prefixed codes group as humans expect
-        # (PAR-29, PAR-100, PAR-100B). See _natural_key.
+        # text columns sort naturally, see _natural_key
         return _natural_key(v if v is not None else "")
 
     return sorted(out, key=keyfn, reverse=rev)
@@ -433,9 +398,8 @@ def _compute_rows(state: AppState):
         serial = project.joint_dict.get(short, "?")
         status = state.status_of(short)
 
-        # All per-joint facts come from the cached detail record (warmed
-        # in the background by AppState.prime), so building the table no
-        # longer walks each joint's folders on the UI thread.
+        # everything comes from the cached detail record (warmed by AppState.prime),
+        # so we don't walk joint folders on the UI thread
         rec = state.detail_of(short)
         photos = rec["photo_count"]
         findings = rec["findings"]
@@ -443,8 +407,8 @@ def _compute_rows(state: AppState):
         last = (datetime.fromtimestamp(rec["last_mtime"])
                 if rec["last_mtime"] else None)
 
-        # "Partial" = started extraction but missing a side. pending is
-        # the short label of what it's waiting on ("Box side pending").
+        # "Partial" = extraction started but a side is missing, pending says
+        # which one ("Box side pending")
         view = joint_status_view(status, rec)
 
         rows.append({
@@ -462,9 +426,7 @@ def _compute_rows(state: AppState):
 
         counts["total"] += 1
         counts[status] = counts.get(status, 0) + 1
-        # "pending" = ready to upload, by the one shared definition
-        # (4 photo types + all 3 sheets + not uploaded). Matches the
-        # upload tab exactly so the count can't disagree with the list.
+        # "pending" = ready_to_upload, same rule as the upload tab so the counts match
         if view["ready_to_upload"]:
             counts["pending"] += 1
 

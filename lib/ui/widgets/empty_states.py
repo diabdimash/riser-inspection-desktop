@@ -1,10 +1,4 @@
-"""Empty-state placeholders — what to show when there's nothing to show.
-
-Each function returns an HTML block in the standard ``<div class="single-empty">``
-shape: a large muted icon, a title, and a short subtitle. Consistent
-shape across tabs so a new tab adopting an empty state automatically
-gets the same visual rhythm.
-"""
+"""Empty-state placeholders: big muted icon, title and a short subtitle."""
 
 from ..theme.icons import (
     ICON_PHOTO_EMPTY, ICON_FINDINGS_EMPTY, ICON_FILE_EMPTY,
@@ -41,7 +35,7 @@ def no_findings_yet(message: str | None = None) -> str:
 
 
 def no_findings_detected() -> str:
-    """Extraction ran but found nothing — green check, friendly tone."""
+    """Extraction ran but found nothing. Green check."""
     return _wrap(
         ICON_CHECK_LARGE,
         "No findings detected",
@@ -59,7 +53,7 @@ def no_files() -> str:
 
 
 def extraction_error(message: str) -> str:
-    """Extraction failed — show the error message under a red icon."""
+    """Extraction failed: error message under a red icon."""
     sub = (message or "").strip()
     if len(sub) > 240:
         sub = sub[:237] + "…"

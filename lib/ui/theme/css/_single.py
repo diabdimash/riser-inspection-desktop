@@ -1,6 +1,5 @@
-"""Single tab CSS — mode toggle, single mode workflow, joint mode
-workflow, sheet panels, dirty-state save indicator, folder picker,
-filter status menu."""
+"""Single tab CSS: mode toggle, both modes, sheet panels, unsaved
+indicator, folder picker, status filter."""
 
 CSS = r"""
 /* ============================================================

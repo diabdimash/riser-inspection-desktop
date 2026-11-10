@@ -1,8 +1,4 @@
-"""Pytest bootstrap.
-
-Placing this at the repo root puts the repo root on ``sys.path`` so tests
-can ``import lib...`` regardless of where pytest is invoked from.
-"""
+"""Lives at the repo root so tests can import lib from anywhere."""
 
 import os
 import sys

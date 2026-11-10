@@ -1,22 +1,9 @@
 
-"""Single tab — quick extraction + sheet generation for one photo
-or one joint (up to 4 photos).
+"""Single tab: quick extraction and sheet generation for one photo or one joint.
 
-Two modes share this tab:
-
-  • Single photo: drop one photo, Extract, edit findings if needed,
-    Generate one sheet, preview / download. Clear button resets state
-    so you can test another photo without page reload.
-
-  • Joint (4 photos): drop one photo per type (BOX / PIN / RH BOX /
-    RH PIN), Process all → runs extraction on each + builds BOX, PIN
-    and MAIN_TUBE sheets in one pass. Tabbed sheet preview switches
-    between the three. RH photos contribute to BOX/PIN right-hand
-    side and to MAIN_TUBE.
-
-Sheet preview reuses _xlsx_grid_html from review.py so the rendering
-matches the Review tab exactly. JS bridges are prefixed `single_` so
-they don't collide with Review's `finding_*` / `sheet_tab_change`.
+Single photo: extract, edit findings, generate one sheet. Joint: up to 4
+photos, Process all extracts each one and builds BOX, PIN and MAIN_TUBE.
+JS bridges are prefixed `single_` so they don't clash with the Review tab's.
 """
 
 import asyncio
@@ -49,23 +36,11 @@ logger = logging.getLogger(__name__)
 
 
 def _findings_from_buffer(buffer, saved_findings=None, spec=None):
-    """Translate an edit-buffer (list of raw strings) into a list of
-    Finding objects suitable for sheet generation.
+    """Turn the edit buffer (raw strings) into Findings for sheet generation.
 
-    When ``saved_findings`` is provided (one per buffer position),
-    each row prefers the saved Finding if its ``raw_text`` matches
-    the buffer entry exactly — preserving the vision model's
-    structured interpretation (e.g. component="H2" when the painted
-    line was "#2"). Rows whose buffer text differs from saved (user
-    edited that row) fall back to re-parsing via ``parse_finding``.
-
-    ``spec`` selects the per-model vocabulary used when re-parsing
-    edited rows. Pass the current dropdown's value (HMF or FTH) so
-    model-specific tokens like FT-H DPG and zone D survive a user
-    edit. Defaults to HMF.
-
-    Empty / whitespace-only entries are dropped. Parse failures are
-    silently skipped, matching the prior behaviour of this code path.
+    Rows whose text still matches saved_findings keep the saved Finding, so the
+    vision model's reading (like component="H2" for "#2") isn't lost. Edited rows
+    get re-parsed with `spec` (HMF by default). Blank rows and parse failures are skipped.
     """
     out = []
     for i, raw in enumerate(buffer or []):
@@ -73,8 +48,7 @@ def _findings_from_buffer(buffer, saved_findings=None, spec=None):
         if not raw:
             continue
 
-        # Prefer saved Finding when its raw_text matches — this keeps
-        # the model's interpretation intact for unedited rows.
+        # keep the saved Finding for unedited rows
         saved = None
         if saved_findings is not None and i < len(saved_findings):
             cand = saved_findings[i]
@@ -96,9 +70,7 @@ def _findings_from_buffer(buffer, saved_findings=None, spec=None):
 JOINT_PHOTO_TYPES = ["BOX", "PIN", "RH BOX", "RH PIN"]
 
 
-# =====================================================================
-# Icons
-# =====================================================================
+# --- Icons ---
 _ICON_FILE = (
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
     'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" '
@@ -234,9 +206,7 @@ _ICON_CLEAR = (
 )
 
 
-# =====================================================================
-# Build
-# =====================================================================
+# --- Build ---
 def build_single():
     """Build the Single tab (single-photo + joint modes)."""
 
@@ -249,8 +219,7 @@ def build_single():
         "findings_buffer": [],
         "single_xlsx_path": None,
         # ---- Joint mode state ----
-        # Flat list of photos; types are derived from each photo's
-        # extraction.photo_type after Extract all runs.
+        # flat list, each photo's type comes from its extraction after Extract all
         "joint_photos": [],          # list of {"filename","image","extraction"}
         "joint_active_idx": 0,       # which photo is shown in the viewer
         "joint_sheets": {"BOX": None, "PIN": None, "MAIN_TUBE": None},
@@ -285,9 +254,7 @@ def build_single():
         '</script>'
     )
 
-    # =================================================================
-    # Layout
-    # =================================================================
+    # --- Layout ---
     shell = ui.element("div").classes("single-shell")
     with shell:
 
@@ -296,10 +263,8 @@ def build_single():
             # ---------- LEFT: Mode toggle + Configuration ----------
             with ui.element("div").classes("single-left-col"):
 
-                # ===== Mode toggle (segmented control) =====
-                # Lives at the top of the left column so its width matches
-                # the config panel below (360px) and the right column's
-                # photo viewer aligns with the toggle's top edge.
+                # mode toggle sits at the top of the left column so it matches the 360px
+                # config panel and lines up with the photo viewer on the right
                 with ui.element("div").classes("single-mode-toggle"):
                     mode_segment_html = ui.html(_mode_segment_html("single"))
 
@@ -308,14 +273,14 @@ def build_single():
                         config_title_h2 = ui.html('<h2>Spot check</h2>')
                     with ui.element("div").classes("single-config-body"):
 
-                        # Riser model — shared across both modes
+                        # riser model, shared by both modes
                         with ui.element("div").classes("field"):
                             ui.html('<label>Riser model</label>')
                             s_model = ui.select(
                                 AVAILABLE_MODELS, value="HMF"
                             ).props("outlined dense").classes("select")
 
-                        # ===== SINGLE MODE config =====
+                        # --- Single mode config ---
                         single_config = ui.element("div").classes(
                             "single-mode-panel single-mode-single"
                         )
@@ -369,15 +334,14 @@ def build_single():
                                     ui.html(_ICON_CLEAR)
                                     ui.html('<span>Clear & start over</span>')
 
-                        # ===== JOINT MODE config =====
+                        # --- Joint mode config ---
                         joint_config = ui.element("div").classes(
                             "single-mode-panel single-mode-joint hidden"
                         )
                         with joint_config:
-                            # Hidden multi-file upload widget. Triggered by
-                            # the "Choose photos" button below. Files come
-                            # in one at a time via on_upload; we accumulate
-                            # them in state["joint_photos"].
+                            # hidden multi-file upload, opened by "Choose photos".
+                            # Files arrive one at a time in on_upload and pile up
+                            # in state["joint_photos"]
                             s_upload_joint = ui.upload(
                                 multiple=True,
                                 auto_upload=True,
@@ -458,7 +422,7 @@ def build_single():
             # ---------- RIGHT: Result viewer ----------
             with ui.element("div").classes("single-result"):
 
-                # ===== SINGLE MODE result =====
+                # --- Single mode result ---
                 single_result = ui.element("div").classes(
                     "single-mode-panel single-mode-single"
                 )
@@ -526,11 +490,10 @@ def build_single():
                                     ui.html('<span>Save</span>')
                         findings_body = ui.html(_initial_findings_html())
 
-                    # Sheet result panel — covers loading, success card,
-                    # and the xlsx grid preview
+                    # sheet result panel: loading, success card and xlsx preview
                     single_sheet_panel = ui.html('')
 
-                # ===== JOINT MODE result =====
+                # --- Joint mode result ---
                 joint_result = ui.element("div").classes(
                     "single-mode-panel single-mode-joint hidden"
                 )
@@ -606,7 +569,7 @@ def build_single():
                                         '<polyline points="9 18 15 12 9 6"/>'
                                         '</svg>'
                                     )
-                            # Vertical filmstrip — one thumb per photo
+                            # vertical filmstrip, one thumb per photo
                             joint_filmstrip = ui.html('').classes(
                                 "filmstrip"
                             )
@@ -642,9 +605,7 @@ def build_single():
                         _joint_initial_sheet_panel()
                     )
 
-    # =================================================================
-    # MODE TOGGLE
-    # =================================================================
+    # --- Mode toggle ---
     def _switch_mode(new_mode: str):
         if new_mode == state["mode"]:
             return
@@ -665,9 +626,7 @@ def build_single():
 
     ui.on("single_mode_change", lambda e: _switch_mode(str(e.args)))
 
-    # =================================================================
-    # SINGLE MODE handlers
-    # =================================================================
+    # --- Single mode handlers ---
     def _set_btn_enabled(btn, enabled: bool):
         if enabled:
             btn.props(remove='disabled')
@@ -681,9 +640,7 @@ def build_single():
             )
             _set_btn_enabled(btn_save_single, False)
             return
-        # Has extraction → delegate to the save-indicator helper
-        # which writes the count + dirty marker and toggles the
-        # Save button.
+        # has an extraction, the save-indicator helper sets the count and Save button
         _refresh_save_indicator()
 
     def _render_findings_table():
@@ -707,7 +664,7 @@ def build_single():
         _set_btn_enabled(btn_generate, False)
 
     def _full_clear_single():
-        """Clear button — wipe everything, back to initial state."""
+        """Clear button: reset everything."""
         state["image"] = None
         state["filename"] = None
         _reset_for_new_photo()
@@ -725,8 +682,7 @@ def build_single():
     btn_clear_single.on("click", _full_clear_single)
 
     def _rotate_single(degrees: int):
-        """Rotate the loaded single-mode photo. Updates state["image"]
-        in place so the next Extract call sees the rotated version."""
+        """Rotate the single-mode photo in place so the next Extract uses it."""
         if state["image"] is None:
             return
         try:
@@ -821,7 +777,7 @@ def build_single():
                 (f.raw_text or "") for f in (ex.findings or [])
             ]
             state["single_xlsx_path"] = None
-            # Fresh extraction → buffer matches displayed table → clean
+            # fresh extraction, buffer matches the table, so not dirty
             state["single_findings_dirty"] = False
 
             photo_section.classes(remove="loading")
@@ -856,9 +812,8 @@ def build_single():
     btn_extract.on("click", on_extract)
 
     def _active_findings_buffer():
-        """Return the buffer the JS bridges should mutate based on
-        current mode. None if no valid target (e.g. joint mode but
-        no photos)."""
+        """Buffer the JS bridges should edit for the current mode, or None
+        (e.g. joint mode with no photos)."""
         if state["mode"] == "single":
             return state["findings_buffer"]
         photos = state["joint_photos"]
@@ -877,9 +832,8 @@ def build_single():
         return False
 
     def _set_dirty(dirty: bool):
-        """Flag the active context's edits as needing a Save click
-        to refresh the parsed display (or clear the flag after
-        Save/Add/Del refreshes the display)."""
+        """Mark the active edits as needing Save, or clear that after
+        Save/Add/Del re-renders."""
         if state["mode"] == "single":
             state["single_findings_dirty"] = dirty
         else:
@@ -889,8 +843,7 @@ def build_single():
                 photos[idx]["findings_dirty"] = dirty
 
     def _refresh_save_indicator():
-        """Update Save button state + sub-header dirty marker for
-        the currently visible findings panel."""
+        """Update the Save button and dirty marker for the visible findings panel."""
         dirty = _is_dirty()
         if state["mode"] == "single":
             btn = btn_save_single
@@ -908,8 +861,7 @@ def build_single():
             buf = photos[idx].get("findings_buffer") or []
             ex = photos[idx].get("extraction")
 
-        # Save is enabled only when there's an active findings table
-        # AND there's something to save (dirty)
+        # Save only when there's a findings table and something unsaved
         has_table = ex is not None
         _set_btn_enabled(btn, has_table and dirty)
 
@@ -935,8 +887,8 @@ def build_single():
             sub.content = f'<span class="sub">{base}</span>'
 
     def _rerender_active_findings():
-        """Re-render the findings table for whichever mode is active.
-        Called after add / delete; NOT after every keystroke."""
+        """Re-render the active mode's findings table. Only after add / delete,
+        not on every keystroke."""
         spec = get_spec(s_model.value or "HMF")
         if state["mode"] == "single":
             ex = state.get("extraction")
@@ -969,9 +921,8 @@ def build_single():
                 return
             if 0 <= idx < len(buf) and buf[idx] != val:
                 buf[idx] = val
-                # No re-render here — would lose input focus mid-type.
-                # Just flag dirty so the Save button lights up and the
-                # header shows "unsaved edits".
+                # no re-render here, it would steal focus mid-typing. Just flag dirty
+                # so Save lights up.
                 if not _is_dirty():
                     _set_dirty(True)
                     _refresh_save_indicator()
@@ -988,7 +939,7 @@ def build_single():
             return
         if 0 <= idx < len(buf):
             del buf[idx]
-            # After re-render, displayed table matches buffer → clean
+            # table matches the buffer again, so clean
             _set_dirty(False)
             _rerender_active_findings()
             _refresh_save_indicator()
@@ -1003,10 +954,8 @@ def build_single():
         _refresh_save_indicator()
 
     def _on_save_findings(_e=None):
-        """Save button clicked — re-parse the buffer and refresh the
-        Component / Cond / Sheet notes columns. Buffer was already
-        being updated on every keystroke; this just makes the parsed
-        view catch up, and gives the user explicit feedback."""
+        """Save button: re-parse the buffer and refresh the Component / Cond /
+        Sheet notes columns. The buffer is already updated on every keystroke."""
         buf = _active_findings_buffer()
         if buf is None:
             return
@@ -1055,8 +1004,7 @@ def build_single():
             return
 
         ex_for_fill = copy.deepcopy(ex)
-        # Honor the model's structured interpretation for unedited
-        # rows; re-parse only the rows the user actually changed.
+        # keep the model's reading for unedited rows, re-parse only edited ones
         ex_for_fill.findings = _findings_from_buffer(
             state["findings_buffer"],
             saved_findings=list(ex.findings or []),
@@ -1112,13 +1060,10 @@ def build_single():
 
     btn_generate.on("click", on_generate)
 
-    # =================================================================
-    # JOINT MODE handlers
-    # =================================================================
+    # --- Joint mode handlers ---
     def _refresh_joint_views():
-        """Re-render everything that depends on joint state: file list
-        in the LEFT config panel, filmstrip + active photo viewer +
-        findings + photo info on the RIGHT."""
+        """Re-render everything that depends on joint state: file list, filmstrip,
+        viewer, findings and photo info."""
         photos = state["joint_photos"]
         joint_files_list_html.content = _joint_files_list_html(photos)
 
@@ -1164,7 +1109,7 @@ def build_single():
                 'Could not render photo'
             )
 
-        # Filmstrip — one thumb per photo, active highlighted
+        # filmstrip, active thumb highlighted
         thumbs = []
         for i, p in enumerate(photos):
             cls = "thumb active" if i == idx else "thumb"
@@ -1192,9 +1137,8 @@ def build_single():
             )
         joint_filmstrip.content = "".join(thumbs)
 
-        # Photo info pill bar — uses extraction if available, otherwise
-        # shows just the filename so the user can still verify rotation
-        # before extraction has run.
+        # info pills, just the filename before extraction so the user can still
+        # check rotation
         joint_photo_info_html.content = _joint_photo_info_html(active)
 
         # Warnings strip for the active photo
@@ -1203,8 +1147,7 @@ def build_single():
             spec=get_spec(s_model.value or "HMF"),
         )
 
-        # Findings panel for the active photo — editable like single
-        # mode. Uses the active photo's findings_buffer.
+        # editable findings for the active photo, from its own findings_buffer
         ex = active.get("extraction")
         if ex is None:
             joint_findings_sub.content = (
@@ -1224,8 +1167,7 @@ def build_single():
                     spec=get_spec(s_model.value or "HMF"),
                 )
             )
-            # Header sub + Save button driven by dirty flag for this
-            # specific photo (each photo carries its own findings_dirty)
+            # header sub and Save button follow this photo's own findings_dirty
             _refresh_save_indicator()
 
     btn_choose_joint.on("click", lambda: ui.run_javascript(
@@ -1235,8 +1177,7 @@ def build_single():
     ))
 
     async def on_joint_upload(e):
-        """Each file appends a new entry; previously generated sheets
-        become stale and are cleared."""
+        """Each uploaded file adds a photo and clears any generated sheets."""
         try:
             content = e.content.read()
             img = Image.open(io.BytesIO(content))
@@ -1252,8 +1193,7 @@ def build_single():
                 "extraction": None,
                 "findings_buffer": [],   # populated after Extract all
             })
-            # Active follows the newest photo so the user sees what
-            # they just dropped right away
+            # show the photo they just dropped
             state["joint_active_idx"] = len(state["joint_photos"]) - 1
             # New photo invalidates results
             state["joint_sheets"] = {
@@ -1276,8 +1216,7 @@ def build_single():
         photos = state["joint_photos"]
         if 0 <= idx < len(photos):
             del photos[idx]
-            # Adjust active index — move back if we deleted what was
-            # being viewed (or any photo before it)
+            # step the active index back if we deleted the viewed photo or one before it
             if state["joint_active_idx"] >= len(photos):
                 state["joint_active_idx"] = max(0, len(photos) - 1)
             elif idx < state["joint_active_idx"]:
@@ -1292,7 +1231,7 @@ def build_single():
     ui.on("single_joint_del", _on_joint_del)
 
     def _on_joint_pick(e):
-        """Filmstrip thumb clicked — switch active photo."""
+        """Filmstrip thumb clicked, switch the active photo."""
         try:
             idx = int(e.args)
         except Exception:
@@ -1317,9 +1256,8 @@ def build_single():
     btn_joint_next.on("click", lambda: _step_joint(1))
 
     def _rotate_joint_active(degrees: int):
-        """Rotate the currently-viewed joint-mode photo. Updates
-        the photo's PIL image so the next Extract all uses the
-        rotated version, then re-renders the viewer + filmstrip."""
+        """Rotate the viewed joint photo so Extract all uses the rotated image,
+        then re-render the viewer and filmstrip."""
         photos = state["joint_photos"]
         idx = state["joint_active_idx"]
         if not (0 <= idx < len(photos)):
@@ -1358,8 +1296,8 @@ def build_single():
     btn_clear_joint.on("click", _clear_all_joint)
 
     async def on_extract_joint():
-        """Stage 1 — runs extraction on every photo in parallel.
-        Does NOT generate sheets; user clicks Generate sheets next."""
+        """Step 1: extract every photo in parallel. Sheets come later
+        with Generate sheets."""
         photos = state["joint_photos"]
         if not photos:
             ui.notify("Pick photos first.", type="warning")
@@ -1399,14 +1337,13 @@ def build_single():
                                      p["filename"])
                 else:
                     p["extraction"] = res
-                    # Populate the photo's editable buffer with the
-                    # raw_text of each finding so the user can edit
-                    # before clicking Generate sheets.
+                    # fill the editable buffer with each finding's raw_text so it can be
+                    # edited before Generate sheets
                     p["findings_buffer"] = [
                         (f.raw_text or "")
                         for f in (res.findings or [])
                     ]
-                # Fresh extraction → not dirty
+                # fresh extraction, not dirty
                 p["findings_dirty"] = False
 
             joint_photo_section.classes(remove="loading")
@@ -1429,8 +1366,8 @@ def build_single():
     btn_extract_joint.on("click", on_extract_joint)
 
     async def on_generate_joint():
-        """Stage 2 — group extractions by detected type, build
-        BOX/PIN/MAIN_TUBE sheets. Requires Extract all first."""
+        """Step 2: group extractions by detected type and build BOX/PIN/MAIN_TUBE.
+        Needs Extract all first."""
         photos = state["joint_photos"]
         if not photos:
             ui.notify("Pick photos first.", type="warning")
@@ -1443,19 +1380,16 @@ def build_single():
             )
             return
 
-        # Group by detected photo type. First wins on duplicates.
-        # We snapshot a deep-copied extraction per type with findings
-        # rebuilt from the user-edited buffer so edits flow through.
+        # group by detected type (first one wins), each a deep copy with findings
+        # rebuilt from the edited buffer
         def _photo_to_extraction(photo):
-            """Reconstruct an Extraction from a photo's edited buffer.
-            Falls back to the original extraction's findings if the
-            buffer is missing for any reason."""
+            """Extraction rebuilt from the photo's edited buffer, or the
+            original findings if there's no buffer."""
             ex = copy.deepcopy(photo["extraction"])
             buf = photo.get("findings_buffer")
             if buf is None:
                 return ex
-            # Honor the model's structured interpretation for unedited
-            # rows; re-parse only the rows the user actually changed.
+            # keep the model's reading for unedited rows, re-parse only edited ones
             ex.findings = _findings_from_buffer(
                 buf,
                 saved_findings=list(photo["extraction"].findings or []),
@@ -1642,9 +1576,7 @@ def build_single():
 
     btn_generate_joint.on("click", on_generate_joint)
 
-    # =================================================================
-    # Sheet tab switch (joint mode) + Download bridge
-    # =================================================================
+    # --- Sheet tab switch (joint mode) and download bridge ---
     def _on_sheet_tab(e):
         s = str(e.args) if e.args else ""
         if s in state["joint_sheets"] and state["joint_sheets"][s]:
@@ -1657,8 +1589,7 @@ def build_single():
     ui.on("single_sheet_tab", _on_sheet_tab)
 
     def _on_download(e=None):
-        # Argument is the sheet name (BOX, PIN, MAIN_TUBE) for joint
-        # mode, or empty string for single mode (one path only).
+        # arg is the sheet name (BOX, PIN, MAIN_TUBE) in joint mode, "" in single mode
         name = ''
         try:
             name = str(e.args) if e and e.args else ''
@@ -1681,9 +1612,7 @@ def build_single():
     ui.on("single_download", _on_download)
 
 
-# =====================================================================
-# HTML builders
-# =====================================================================
+# --- HTML builders ---
 def _mode_segment_html(active: str) -> str:
     """Segmented control for switching between single and joint modes."""
     def _btn(value, label, sub):
@@ -1862,12 +1791,7 @@ def _build_sheet_error(msg: str) -> str:
 
 
 
-# =====================================================================
-# Joint mode HTML builders → delegated to ``joint_mode`` module
-# =====================================================================
-# These thin shims keep the existing ``_joint_*`` call sites in
-# build_single working while the real implementations live alongside
-# their single_mode counterparts. Same goes for ``_resolve_joint_num``.
+# --- Joint mode HTML builders, thin wrappers around joint_mode ---
 
 def _joint_files_list_html(photos: list) -> str:
     return _joint.files_list_html(photos)

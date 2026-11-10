@@ -1,29 +1,6 @@
-"""State derivations for the Reports tab.
+"""Lists of rows for the Reports tab and the Excel report, built from project files.
 
-Each function takes an :class:`AppState` and returns plain ``list[dict]``
-rows ready to render. No I/O beyond reading project files (extraction
-JSON, joint dirs); no NiceGUI imports; no HTML.
-
-Used by:
-
-* The Reports tab views to populate the alerts panel, joints rollup,
-  and activity feed.
-* :func:`services.reports.write_excel_report` to fill the Excel sheets.
-
-Keeping these pure functions in services lets us test them without
-spinning up the UI, and lets the export and the live view share a
-single source of truth on what counts as an alert / what joints are
-considered "extracted" / etc.
-
-File naming convention used by these collectors:
-
-* ``EXTRACT_<short>.json``  — extraction state per joint
-* ``MERIT_<short>.json``    — Merit upload marker (timestamp, inspection_id)
-* ``<TYPE>_<short>.xlsx``   — generated sheets (TYPE in {BOX, PIN, MAIN_TUBE})
-
-Path resolution goes through :mod:`lib.output_paths` so both the new
-layout (technical/ + spreadsheets/ subfolders) and the legacy flat
-layout are recognized.
+No UI code here, so the tab and the export always count things the same way.
 """
 
 import json
@@ -41,24 +18,16 @@ logger = logging.getLogger(__name__)
 
 
 def collect_all_findings(state: AppState) -> list:
-    """Cond 4 and higher findings, grouped by joint.
+    """Condition 4 and 5 findings for the report's Findings by Joint section.
 
-    Used for the 'Findings by Joint' section of the Excel report.
-    Filters out cond 0/1/2/3 — only cond 4 (re-inspect) and cond 5
-    (replace) make it into the report.
-
-    Sort order is (joint asc, condition desc, component asc) so the
-    worst finding sits at the top of each joint's section. Dedup by
-    (joint, component, condition, photo) drops exact duplicates while
-    preserving distinct photo sources for the same component/cond.
+    Sorted by joint, then worst first. Exact duplicates are dropped.
     """
     if not state.project:
         return []
     from ...notation import resolve_component, describe_finding, parse_finding
     from ...models import get_spec
 
-    # Use the project's model so FT-H-specific vocabulary (DPG, etc.)
-    # renders correctly in the report.
+    # project's model, so FT-H terms like DPG come out right
     spec = get_spec(state.project.riser_model)
 
     rows = []
@@ -109,8 +78,7 @@ def collect_all_findings(state: AppState) -> list:
                     "photo": photo_filename,
                 })
 
-    # Dedup by (joint, component, condition, photo) — preserves distinct
-    # photo sources for the same component/cond combination
+    # dedup, but keep the same finding from different photos
     seen = set()
     uniq = []
     for r in rows:
@@ -123,11 +91,9 @@ def collect_all_findings(state: AppState) -> list:
 
 
 def collect_alerts(state: AppState) -> list:
-    """Scan all extractions for cond 4 / 5 findings.
+    """Condition 4 and 5 findings across all joints, worst first.
 
-    Each alert dict carries the originating photo's filename so the
-    Reports tab can offer a 'View photo' button. The photo path is
-    relative to project_root/<short>/.
+    Each one has the photo filename (in project_root/<short>/) for the View photo button.
     """
     if not state.project:
         return []
@@ -196,19 +162,11 @@ def collect_alerts(state: AppState) -> list:
 
 
 def collect_joints(state: AppState) -> list:
-    """Per-joint summary for the Excel report's Joints sheet.
+    """One summary row per joint for the report's Joints sheet.
 
-    Returns one dict per joint with:
-      ``joint, serial, status, sheets, worst, inspectors`` — as before;
-      ``pin_by``  — distinct signatures on pin-side photos (PIN/RH PIN);
-      ``box_by``  — distinct signatures on box-side photos (BOX/RH BOX);
-      ``present_types`` — extracted photo types present (for side state);
-      ``photos_received`` — source images that have arrived for the joint
-                            (independent of whether they're extracted).
-
-    ``worst`` is the highest finding condition across the joint (0 if
-    none). Signature lists are in first-seen order; empty when no photo
-    carries a signature.
+    worst is the highest condition (0 if none). pin_by and box_by are the
+    signatures seen on each side. photos_received counts source photos,
+    extracted or not.
     """
     if not state.project:
         return []
@@ -221,10 +179,10 @@ def collect_joints(state: AppState) -> list:
         d = out / short
         sheets = 0
         worst = 0
-        signatures = []   # distinct overall, first-seen order
-        pin_by = []       # distinct signatures on pin-side photos
-        box_by = []       # distinct signatures on box-side photos
-        types = []        # extracted photo types present
+        signatures = []
+        pin_by = []
+        box_by = []
+        types = []
         if d.is_dir():
             sheets = len(_xlsx_files(out, short))
             ex = extract_json_read_path(out, short)
@@ -252,10 +210,7 @@ def collect_joints(state: AppState) -> list:
                                 box_by.append(sig)
                 except Exception:
                     pass
-        # Photos received = source images present for the joint, whether
-        # or not they've been extracted yet. Read from the cached detail
-        # record (warmed by prime) rather than scandir-ing Drive again
-        # per joint — keeps report generation off the slow path.
+        # from the cache, so we don't list every folder on Drive again
         photos_received = state.detail_of(short).get("photo_count", 0)
         serial, _ = proj.lookup_serial_or_warn(short)
         rows.append({
@@ -274,11 +229,7 @@ def collect_joints(state: AppState) -> list:
 
 
 def collect_activity(state: AppState) -> list:
-    """Filesystem-derived activity log, newest first.
-
-    Returns ``[{ts, joint, msg}]`` rows reconstructed from file mtimes:
-    Merit upload markers, generated xlsx files, extraction JSONs.
-    """
+    """Activity rows [{ts, joint, msg}] from file times, newest first."""
     if not state.project:
         return []
     out = state.project.output_dir

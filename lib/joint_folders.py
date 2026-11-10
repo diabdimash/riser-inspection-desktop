@@ -1,12 +1,7 @@
-"""Create a folder for every joint in a project's config, ready for photos.
+"""Makes a photo folder for every joint in the project's _config.xlsx ("Short#" column).
 
-The joints are the "Short#" column of the project's _config.xlsx, the
-same list the app works from, and each folder is named exactly as the
-joint is written there. Folders that already exist are left alone, and
-nothing is ever deleted or renamed.
-
-Used by the Dashboard's "Create joint folders" button and by
-``make_joint_folders.py`` on the command line.
+Existing folders are left alone, nothing gets deleted or renamed. Used by the
+Dashboard's "Create joint folders" button and make_joint_folders.py.
 """
 
 from dataclasses import dataclass, field

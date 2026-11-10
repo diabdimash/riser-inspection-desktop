@@ -1,24 +1,7 @@
-"""Review tab event handlers — master orchestration.
+"""Review tab handlers that tie the rail, photo, findings and bulk panels together.
 
-Owns the cross-panel handlers that coordinate the rail / photo / findings
-/ bulk panels:
-
-* :func:`wire` — main entry. Defines ``refresh``, ``render_active``,
-  ``select_joint``, ``select_joint_sync``, ``set_photo_idx``, plus
-  per-panel handlers (nav_photo, rotate_current, reextract_current,
-  save_edits, do_generate, on_finding_*) and attaches them to UI
-  elements. Stores cross-panel callables on ``ctx`` so panels can
-  invoke them without circular imports. Returns the ``refresh``
-  callback the tab loader calls on project load.
-
-The render flow:
-
-* ``refresh()`` — rebuilds rail + bulk candidates, then either auto-
-  selects the first joint or re-renders the currently active one.
-* ``render_active()`` — calls ``photo_panel.render`` + (if there's an
-  active photo with extraction) ``findings_panel.render_for_photo``,
-  then ``render_generate_zone`` to update the generate-CTA / sheet-
-  preview swap.
+Shared callbacks (refresh, render_active, select_joint...) go on `ctx` so
+panels can call each other without circular imports.
 """
 
 import asyncio
@@ -47,8 +30,7 @@ _PREVIEW_IMG_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif")
 
 
 def _prepare_for_display(photos: list) -> None:
-    """Encode each photo the way the photo panel shows it, so drawing the
-    page finds it ready (pil_to_src keeps the result on the image)."""
+    """Pre-encode photos for the photo panel (pil_to_src caches the result on the image)."""
     from ...services.photo_io import pil_to_src
     from ....slow_io import parallel_map
 
@@ -63,21 +45,10 @@ def _prepare_for_display(photos: list) -> None:
 
 
 def _append_pending_previews(state: AppState, short: str, js) -> None:
-    """Append newly-arrived source photos that aren't in EXTRACT yet as
-    preview-only ``pending`` entries on ``js.photos``.
+    """Add new source photos that aren't extracted yet as `pending` entries (shown as NEW).
 
-    This lets the review filmstrip show photos that have arrived but
-    haven't been extracted, marked NEW, so a half joint that just got its
-    other side doesn't look empty there. These entries carry no
-    extraction and are flagged ``pending`` — ``save_extraction`` skips
-    them, generation ignores them (no extraction), and a real extraction
-    later replaces them with the analysed photos.
-
-    Idempotent: only source files whose names aren't already on
-    ``js.photos`` are added, so re-opening a joint won't duplicate them.
-    Reads images directly (no Tesseract rotate — that happens at real
-    extraction); a file that fails to open is still listed without a
-    thumbnail.
+    save_extraction skips pending entries and generation ignores them. Files
+    already on js.photos are skipped, so reopening a joint won't duplicate them.
     """
     if not state.project:
         return
@@ -108,17 +79,9 @@ def _append_pending_previews(state: AppState, short: str, js) -> None:
 
 
 def wire(state: AppState, ctx: dict):
-    """Wire all event handlers and return the ``refresh`` callback.
+    """Wire up all the handlers and return `refresh`. Panels must be built first."""
 
-    ``ctx`` must already have all UI element refs populated from each
-    panel's ``build`` call.
-    """
-
-    # =================================================================
-    # JS bridge handlers — must live here because they emit / receive
-    # events across panel boundaries (filmstrip → photo, findings input
-    # → buffer, sheet tab → generate zone, rail search → rail filter).
-    # =================================================================
+    # --- JS bridge (these events cross panel boundaries) ---
     ui.add_body_html(
         '<script>'
         'window.__find_emit = function(i, v) {'
@@ -141,14 +104,8 @@ def wire(state: AppState, ctx: dict):
         'window.__regenerate = function() {'
         '  if (window.emitEvent) { window.emitEvent("regenerate_sheets"); }'
         '};'
-        # Photo info pill edits — click-to-edit. Each editable pill
-        # has a <template> child holding its editor markup. __pi_edit
-        # clones the template, mounts it inside the pill, focuses it.
-        # Commit handlers (change for select, blur for input, click
-        # for buttons) fire photo_meta_edit; the server's re-render
-        # replaces the pill back to read-only. Clicking outside the
-        # active pill (or blurring the editor) collapses it back to
-        # read-only without firing — no commit, no stuck editor.
+        # Info pill click-to-edit: __pi_edit mounts the pill's <template> editor,
+        # commits fire photo_meta_edit, clicking away just collapses it.
         'window.__pi_emit = function(field, value) {'
         '  if (window.emitEvent) { window.emitEvent("photo_meta_edit", '
         '    JSON.stringify({field: field, value: value}));'
@@ -163,8 +120,7 @@ def wire(state: AppState, ctx: dict):
         '};'
         'window.__pi_edit = function(pill) {'
         '  if (pill.classList.contains("editing")) return;'
-        # Collapse any other pill currently in edit mode first, so we
-        # never have two pills open at once.
+        # Close any other open pill first.
         '  document.querySelectorAll(".info-pill-editable.editing")'
         '    .forEach(function(p) { window.__pi_collapse(p); });'
         '  var tpl = pill.querySelector(":scope > template");'
@@ -176,9 +132,7 @@ def wire(state: AppState, ctx: dict):
         '  if (f) {'
         '    f.focus(); if (f.select) f.select();'
         '    f.addEventListener("blur", function() {'
-        # Defer the collapse so a blur caused by clicking another
-        # control inside the editor (rare but possible) doesn't
-        # collapse before the click registers.
+        # Delay so a click on another control in the editor still registers.
         '      setTimeout(function() {'
         '        if (document.activeElement !== f &&'
         '            !pill.contains(document.activeElement)) {'
@@ -207,11 +161,8 @@ def wire(state: AppState, ctx: dict):
         '    inp.dataset.cancel = "1"; inp.blur();'
         '  }'
         '};'
-        # Document-level click listener: any click that lands outside
-        # the currently-editing pill collapses it. This covers the
-        # RFID buttons case (clicking the surrounding chrome doesn't
-        # blur anything), and acts as a backstop for the select/input
-        # cases too (in case focus management gets weird).
+        # Click outside an open pill closes it. Needed for the RFID buttons,
+        # which never blur.
         'document.addEventListener("mousedown", function(e) {'
         '  document.querySelectorAll(".info-pill-editable.editing")'
         '    .forEach(function(pill) {'
@@ -226,24 +177,10 @@ def wire(state: AppState, ctx: dict):
         '</script>'
     )
 
-    # =================================================================
-    # Master rendering coordination
-    # =================================================================
+    # --- Rendering ---
 
     def render_generate_zone():
-        """Show generate CTA + / or sheet preview based on state.
-
-        States:
-
-        * No joint selected → empty CTA placeholder.
-        * Sheets exist on disk (uploaded OR generated) → sheet preview
-          only. The preview's own header carries the Regenerate button
-          (when not uploaded) or the read-only badge (when uploaded).
-          The CTA is fully hidden — it would be redundant.
-        * Extracted but no sheets → Generate CTA ("first run" copy).
-        * Nothing yet                 → Generate CTA disabled with
-                                        placeholder copy.
-        """
+        """Show the Generate CTA, or the sheet preview once sheets exist on disk."""
         short = ctx["selected"]["short"]
         if not short:
             ctx["generate_cta"].classes(remove="hidden")
@@ -257,8 +194,7 @@ def wire(state: AppState, ctx: dict):
             ctx["btn_generate"].style("display:none;")
             return
 
-        # Sheets exist on disk → show preview ONLY. The Regenerate button
-        # (or the read-only badge) lives in the preview's panel-header.
+        # Sheets exist: preview only. Its header has Regenerate or the read-only badge.
         if state.is_uploaded(short) or state.is_generated(short):
             ctx["generate_cta"].classes(add="hidden")
             ctx["sheet_preview_panel"].classes(remove="hidden")
@@ -268,7 +204,7 @@ def wire(state: AppState, ctx: dict):
             )
             return
 
-        # Extracted but no sheets yet — first-run CTA.
+        # No sheets yet: first-run CTA.
         ctx["generate_cta"].classes(remove="hidden")
         ctx["sheet_preview_panel"].classes(add="hidden")
         ctx["generate_cta"].classes(add="ready")
@@ -286,12 +222,11 @@ def wire(state: AppState, ctx: dict):
         )
 
     def render_active():
-        """Render the entire main column for the current selected joint."""
+        """Render the whole main column for the selected joint."""
         from ....models import get_spec
 
         short = ctx["selected"]["short"]
-        # Stash project's spec onto ctx so the findings panel can read
-        # it without re-deriving from state on every row.
+        # Findings panel reads the spec from ctx.
         ctx["spec"] = get_spec(state.project.riser_model) if state.project else None
 
         if not short or not state.project:
@@ -306,8 +241,6 @@ def wire(state: AppState, ctx: dict):
 
         photo_panel.render(state, ctx)
 
-        # Findings — for photos-with-extraction render the table; else
-        # show the placeholder header.
         js = state.get_joint(short)
         idx = ctx["photo_idx"]["value"]
         if js.photos and idx < len(js.photos):
@@ -327,7 +260,7 @@ def wire(state: AppState, ctx: dict):
         render_generate_zone()
 
     def set_photo_idx(i: int):
-        """Activate photo at index ``i`` for the current joint."""
+        """Show photo `i` of the current joint."""
         short = ctx["selected"]["short"]
         if not short:
             return
@@ -337,27 +270,20 @@ def wire(state: AppState, ctx: dict):
             render_active()
 
     def select_joint_sync(short: str):
-        """Select a joint after a refresh or a bulk run, loading it in the
-        background exactly as a rail click does (see select_joint).
-
-        It used to load the joint's photos right here, on the page's own
-        thread: on Google Drive that held up the whole app after every
-        project load, sometimes long enough for the browser to report the
-        connection lost.
-        """
+        """Select a joint and load it in the background, same as clicking it."""
         if not short:
             return
         ui.timer(0, lambda: select_joint(short), once=True)
 
     async def select_joint(short: str):
-        """Async joint selection with loading overlay — for rail clicks."""
+        """Select a joint from a rail click, with a loading spinner."""
         if not short:
             return
         ctx["selected"]["short"] = short
         ctx["photo_idx"]["value"] = 0
         ctx["sheet_preview_tab"]["value"] = ""
 
-        # Update rail UI immediately so the click feels responsive
+        # Update the rail right away so the click feels instant.
         for s, item in ctx["rail_items"].items():
             if s == short:
                 item.classes(add="active")
@@ -368,16 +294,12 @@ def wire(state: AppState, ctx: dict):
 
         ctx["photo_section"].classes(add="loading")
 
-        # Yield so the spinner actually paints before heavy work
+        # Let the spinner paint before the heavy work.
         await asyncio.sleep(0.04)
 
         try:
-            # Re-scan THIS joint on open so it reflects current disk state
-            # (a teammate touched files on Drive, etc.) for the joint the
-            # user is actually looking at. Done OFF the UI thread and
-            # atomically (rescan swaps the cache in one step, no empty
-            # window), with a timeout so a wedged Drive folder degrades to
-            # "use cached data" instead of hanging the open forever.
+            # Re-scan this joint in case files changed on Drive. Off the UI
+            # thread with a timeout, so a stuck folder just means cached data.
             try:
                 await run_with_timeout(state.rescan, short, timeout=15, what=short)
             except DriveTimeout:
@@ -386,14 +308,12 @@ def wire(state: AppState, ctx: dict):
                     "Drive); using cached data.", short
                 )
 
-            # Every read of the joint's files has a time limit, so a folder
-            # Drive won't serve ends in a message, not an endless spinner.
+            # Every read has a timeout so a slow Drive folder shows a message
+            # instead of spinning forever.
             await run_with_timeout(
                 ensure_joint_loaded, state, short, timeout=30, what=short)
 
-            # Lazy load: if the joint isn't extracted and has no
-            # in-memory photos yet, read its files + Tesseract-rotate
-            # so the user can preview before triggering extraction.
+            # Not extracted yet: load and auto-rotate the photos so they can be previewed.
             js = state.get_joint(short)
             if (not js.photos and state.project
                     and not state.is_extracted(short)):
@@ -401,15 +321,12 @@ def wire(state: AppState, ctx: dict):
                     lazy_load_joint_photos, state.project.project_root / short,
                     timeout=90, what=short)
 
-            # Surface newly-arrived but not-yet-extracted source photos
-            # as preview entries (marked NEW in the filmstrip). Off the
-            # UI thread since it reads images from Drive.
+            # New photos not extracted yet show up as NEW.
             await run_with_timeout(
                 _append_pending_previews, state, short, js,
                 timeout=30, what=short)
 
-            # Shrink the photos for display here, in the background: done
-            # while drawing the page it held the whole app up for seconds.
+            # Encode for display here in the background, doing it while drawing froze the app.
             await run_with_timeout(
                 _prepare_for_display, js.photos, timeout=60, what=short)
 
@@ -431,15 +348,13 @@ def wire(state: AppState, ctx: dict):
             for s, item in ctx["rail_items"].items():
                 item.classes(remove="loading")
 
-    # Make these available to other panels via ctx
+    # Shared with the other panels.
     ctx["render_active"] = render_active
     ctx["set_photo_idx"] = set_photo_idx
     ctx["select_joint"] = select_joint
     ctx["select_joint_sync"] = select_joint_sync
 
-    # =================================================================
-    # Findings event handlers
-    # =================================================================
+    # --- Findings events ---
     def on_finding_edit(e):
         try:
             import json as _json
@@ -480,26 +395,17 @@ def wire(state: AppState, ctx: dict):
         render_generate_zone()
 
     def on_photo_meta_edit(e):
-        """Apply a Type / Joint# / RFID edit to the active photo's
-        extraction, persist to EXTRACT_<short>.json, re-render.
+        """Save a Type / Joint# / RFID / signature edit on the active photo and re-render.
 
-        Payload is JSON ``{"field": "type"|"joint"|"rfid",
-        "value": <str>}``. Type writes to both ``photo["type"]`` and
-        ``extraction.photo_type`` (sheet generation uses the dict
-        copy for grouping). Joint# writes to ``extraction.joint_number``
-        only — the folder name is the project's source of truth and
-        stays unchanged. RFID decodes "true"/"false"/"unknown" back
-        to True/False/None.
+        Type goes on both photo["type"] (sheets group by it) and the extraction.
+        Joint# only changes the extraction, the folder name stays as is.
         """
         import json as _json
 
         short = ctx["selected"]["short"]
         if not short:
             return
-        # Uploaded joints are read-only — same guard as save_edits /
-        # reextract. Should not normally fire (the editable controls
-        # aren't rendered for uploaded joints) but defensive in case
-        # a stale frame's controls reach here after upload.
+        # Uploaded joints are read-only. Editors aren't shown for them, this is just a backstop.
         if state.is_uploaded(short):
             ui.notify(
                 f"{short} already uploaded. Cannot edit photo metadata.",
@@ -524,9 +430,7 @@ def wire(state: AppState, ctx: dict):
         p = js.photos[idx]
         ex = p.get("extraction")
         if ex is None and field != "type":
-            # Type can be edited even on a photo with no extraction
-            # (e.g. ERROR state); the other fields require an extraction
-            # object to mutate.
+            # Type can be set on an ERROR photo too, the rest need an extraction.
             return
 
         if field == "type":
@@ -546,31 +450,23 @@ def wire(state: AppState, ctx: dict):
                 else None
             )
         elif field == "signature":
-            # Empty value clears the field (user picked "(no signature)"
-            # from the dropdown). Non-empty values come from the roster
-            # so they're already in registry-canonical form, but we
-            # uppercase defensively to match the parser's normalization.
+            # Empty means "(no signature)". Uppercase to match the parser.
             sig = (value or "").strip().upper() or None
             ex.signature = sig
         else:
             return
 
-        # Auto-rotated photos are not read yet: they hold no findings, and
-        # saving them would replace the findings already on disk. The edit
-        # stays in memory until Extract reads them.
+        # Auto-rotated photos have no findings yet, saving now would wipe the ones
+        # on disk. Keep the edit in memory until Extract runs.
         if short in ctx.get("prepared_for_extract", set()):
             photo_panel.render(state, ctx)
             return
 
-        # Persist + re-render. Joint # uses oninput (every keystroke),
-        # so this fires often — save_extraction is a single JSON write
-        # and inexpensive enough for that, and surfacing the staleness
-        # signal immediately is the desired UX.
+        # Joint # saves on every keystroke, fine since it's one small JSON write.
         save_extraction(state.project, short, js.photos)
         state.invalidate(short)
         photo_panel.render(state, ctx)
-        # Re-render generate zone too: edits bump EXTRACT mtime, so
-        # the sheet preview's staleness state may have flipped.
+        # The save bumps EXTRACT's mtime, so the sheets may now be stale.
         render_generate_zone()
 
     ui.on("finding_edit", on_finding_edit)
@@ -580,9 +476,7 @@ def wire(state: AppState, ctx: dict):
     ui.on("sheet_tab_change", on_sheet_tab_change)
     ui.on("photo_meta_edit", on_photo_meta_edit)
 
-    # =================================================================
-    # Photo navigation + rotation + re-extract
-    # =================================================================
+    # --- Photo nav, rotate, re-extract ---
     def nav_photo(delta: int):
         short = ctx["selected"]["short"]
         if not short:
@@ -613,21 +507,15 @@ def wire(state: AppState, ctx: dict):
         short = ctx["selected"]["short"]
         if not short:
             return
-        # Uploaded joints are read-only — re-extracting would create
-        # a desync between EXTRACT_<short>.json and the version in Merit.
+        # Uploaded: re-extracting would make EXTRACT differ from what's in Merit.
         if state.is_uploaded(short):
             ui.notify(
                 f"{short} already uploaded. Cannot re-extract.",
                 type="negative",
             )
             return
-        # NOTE: Re-extract always replaces this photo's extraction with
-        # whatever the vision model produces, so any prior findings (saved OR
-        # unsaved) for this photo will be discarded. The button label
-        # ("Re-extract") makes the intent explicit; we don't add a
-        # confirmation dialog here because it'd be noisy for what is
-        # already a deliberate destructive action. Clearing the dirty
-        # flag below keeps the UI consistent with the wiped buffer.
+        # This throws away the photo's findings, saved or not. No confirm dialog
+        # on purpose, the button says what it does.
         ctx["findings_dirty"]["value"] = False
         js = state.get_joint(short)
         idx = ctx["photo_idx"]["value"]
@@ -660,11 +548,10 @@ def wire(state: AppState, ctx: dict):
             ui.notify(f"Re-extraction failed: {e}", type="negative")
 
     async def reextract_all_current():
-        """Force-re-extract EVERY photo in the current joint, ignoring
-        the incremental skip. The deliberate escape hatch for when the
-        cached extraction is wrong (or a photo was replaced). It discards
-        all saved findings for the joint and re-charges vision on every
-        photo, so it confirms first.
+        """Re-extract every photo in the joint, even ones already done.
+
+        Wipes the joint's saved findings and pays for vision on every photo,
+        so it asks first.
         """
         short = ctx["selected"]["short"]
         if not short:
@@ -680,8 +567,6 @@ def wire(state: AppState, ctx: dict):
             ui.notify(NO_API_KEY, type="negative")
             return
 
-        # Confirm — destructive (wipes saved findings) and costs vision
-        # calls on all photos, including a side that was already done.
         with ui.dialog() as confirm, ui.element("div").classes(
                 "panel confirm-card"):
             ui.html(
@@ -714,7 +599,7 @@ def wire(state: AppState, ctx: dict):
         await asyncio.sleep(0.03)
         try:
             loop = asyncio.get_event_loop()
-            # Load every photo fresh (with auto-rotate) then extract all.
+            # Reload all photos fresh (auto-rotated), then extract each.
             photos = await loop.run_in_executor(
                 None, lazy_load_joint_photos, joint_dir
             )
@@ -747,8 +632,7 @@ def wire(state: AppState, ctx: dict):
             ui.notify(f"Re-extract failed: {e}", type="negative")
             logger.exception("Re-extract all error")
         finally:
-            # Deferred (slot context after the executor await) — repaint
-            # the joint and clear the spinner on both paths.
+            # Via ui.timer, since we lost the slot context after the executor await.
             ui.timer(0, render_active, once=True)
             ui.timer(
                 0,
@@ -760,16 +644,12 @@ def wire(state: AppState, ctx: dict):
     ctx["btn_next"].on("click", lambda: nav_photo(+1))
     ctx["btn_rot_left"].on("click", lambda: rotate_current(270))
     ctx["btn_rot_right"].on("click", lambda: rotate_current(90))
-    # Async handler passed DIRECTLY (no asyncio.create_task wrapper).
-    # Wrapping in `lambda: asyncio.create_task(...)` detaches the
-    # task from the click event's slot stack on newer NiceGUI
-    # versions, breaking subsequent ui.notify calls.
+    # Pass async handlers directly. Wrapping them in asyncio.create_task loses
+    # the slot context and ui.notify stops working.
     ctx["btn_reextract"].on("click", reextract_current)
     ctx["btn_reextract_all"].on("click", reextract_all_current)
 
-    # =================================================================
-    # Save edits
-    # =================================================================
+    # --- Save edits ---
     def save_edits():
         from ....notation import parse_finding
         from ....models import get_spec
@@ -777,9 +657,7 @@ def wire(state: AppState, ctx: dict):
         short = ctx["selected"]["short"]
         if not short:
             return
-        # Uploaded joints are read-only — saving findings would create
-        # a desync between EXTRACT_<short>.json and what was uploaded
-        # to Merit (and the existing local xlsx files).
+        # Uploaded: saving would make EXTRACT differ from Merit and the local xlsx.
         if state.is_uploaded(short):
             ui.notify(
                 f"{short} already uploaded. Findings cannot be edited.",
@@ -794,9 +672,7 @@ def wire(state: AppState, ctx: dict):
         if not ex:
             return
 
-        # Project's model spec — drives parse_finding so FT-H DPG, zone D,
-        # etc. survive a user edit. Falls back to HMF for older projects
-        # that haven't set riser_model.
+        # Parse with the project's model spec so FT-H things like DPG and zone D survive edits.
         spec = get_spec(state.project.riser_model) if state.project else None
 
         new_findings, warnings = findings_panel.findings_from_rows(
@@ -816,13 +692,10 @@ def wire(state: AppState, ctx: dict):
 
     ctx["btn_save"].on("click", save_edits)
 
-    # =================================================================
-    # Bulk panel handlers (extraction + generation + auto-rotate)
-    # =================================================================
+    # --- Bulk panel ---
     ctx["bulk_summary"].on("click", lambda: bulk_panel.toggle(ctx))
 
-    # Select all / Clear act on the active mode's list — the helper
-    # in bulk_panel reads ctx["bulk_mode"] to pick the right one.
+    # Select all / Clear work on the current mode's list.
     ctx["btn_bulk_all"].on(
         "click",
         lambda: [
@@ -838,10 +711,7 @@ def wire(state: AppState, ctx: dict):
         ],
     )
 
-    # Segment switcher: clicking Extract / Generate flips the mode,
-    # updates the segment-button visuals, swaps the action button row,
-    # and triggers a refresh so the candidate grid re-renders for the
-    # new mode's filter.
+    # Extract / Generate switch: change mode, then refresh so the list re-filters.
     def _switch_mode(target_mode: str):
         if ctx.get("bulk_mode") == target_mode:
             return
@@ -851,11 +721,8 @@ def wire(state: AppState, ctx: dict):
     ctx["seg_extract"].on("click", lambda: _switch_mode("extract"))
     ctx["seg_generate"].on("click", lambda: _switch_mode("generate"))
 
-    # Async handlers passed DIRECTLY via small async closures so
-    # NiceGUI's coroutine-function detection awaits them inside the
-    # click event's slot context. Plain `lambda: do_x(state, ctx)`
-    # would return a coroutine OBJECT from a sync lambda, missing
-    # the detection.
+    # Real async functions, not lambdas: NiceGUI only awaits a handler if it's
+    # a coroutine function.
     async def _on_bulk_prerotate():
         await bulk_panel.do_bulk_prerotate(state, ctx)
 
@@ -869,9 +736,7 @@ def wire(state: AppState, ctx: dict):
     ctx["btn_bulk_extract"].on("click", _on_bulk_extract)
     ctx["btn_bulk_generate"].on("click", _on_bulk_generate)
 
-    # =================================================================
-    # Generate sheets
-    # =================================================================
+    # --- Generate sheets ---
     async def do_generate():
         short = ctx["selected"]["short"]
         if not short:
@@ -882,10 +747,7 @@ def wire(state: AppState, ctx: dict):
                       type="negative")
             return
 
-        # Immediate feedback: spinner on the Generate button so the
-        # click is acknowledged during the multi-second sheet build
-        # (it previously sat idle until the success toast). The short
-        # sleep lets the spinner paint before the executor blocks.
+        # Spinner while the sheets build. The sleep lets it paint first.
         ctx["btn_generate"].classes(add="is-loading")
         await asyncio.sleep(0.03)
         try:
@@ -898,27 +760,16 @@ def wire(state: AppState, ctx: dict):
             ui.notify(str(e), type="negative")
             logger.exception("Generate error")
         finally:
-            # Re-render (rail + active panel) so the new sheets / stale
-            # state show. Deferred through ui.timer with a 0s once-only
-            # delay — the standard NiceGUI workaround for pushing UI
-            # updates after a run_in_executor await, where the original
-            # slot context isn't preserved and direct element updates
-            # silently fail to propagate to the client.
+            # Via ui.timer: after an executor await NiceGUI loses the slot context
+            # and direct updates don't reach the browser.
             ui.timer(0, refresh, once=True)
-            # Clear the main Generate CTA's spinner (a real NiceGUI
-            # element, cleared server-side).
             ui.timer(
                 0,
                 lambda: ctx["btn_generate"].classes(remove="is-loading"),
                 once=True,
             )
-            # Clear the Regenerate button's spinner explicitly. It's raw
-            # HTML inside a ui.html block, and its is-loading class is
-            # added client-side on click. We can't rely on the re-render
-            # to drop it: when the sheets weren't stale, the button's
-            # HTML is identical before/after, so NiceGUI sees no content
-            # change and never repaints that node — leaving the class
-            # stuck. Strip it directly on the client instead.
+            # Regenerate is raw HTML that gets is-loading on the client. If its HTML
+            # didn't change NiceGUI won't repaint it, so strip the class in JS.
             ui.timer(
                 0,
                 lambda: ui.run_javascript(
@@ -928,41 +779,27 @@ def wire(state: AppState, ctx: dict):
                 once=True,
             )
 
-    # Async handler passed directly — see comments above for why we
-    # don't wrap in asyncio.create_task.
     ctx["btn_generate"].on("click", do_generate)
 
-    # The Regenerate button rendered inside the sheet preview panel
-    # header (when sheets exist and the joint is not uploaded) is HTML,
-    # not a NiceGUI button — it dispatches via the window.__regenerate
-    # JS bridge declared above. Same handler as Generate, since the
-    # underlying op is identical (do_generate already overwrites).
-    # The handler is wrapped as an async function so NiceGUI's
-    # coroutine-function detection awaits it; a plain lambda returning
-    # do_generate() would leak an un-awaited coroutine.
+    # Regenerate in the sheet preview is plain HTML and comes in through the
+    # window.__regenerate bridge. Same job as Generate.
     async def _on_regenerate(e):
         await do_generate()
 
     ui.on("regenerate_sheets", _on_regenerate)
 
-    # =================================================================
-    # Fullscreen — wire after we have selected/photo_idx on ctx
-    # =================================================================
+    # --- Fullscreen ---
     fs_open = fullscreen.wire(state, ctx)
     ctx["btn_expand"].on("click", fs_open)
 
-    # =================================================================
-    # Master refresh — rebuild rail + bulk candidates, re-render active
-    # =================================================================
+    # --- Refresh ---
     def refresh():
         if not state.project:
             ctx["rail_list"].clear()
             ctx["rail_items"].clear()
             return
 
-        # Joint list for the bulk panel comes from the cache (config
-        # UNION on-disk folders, discovered by prime) — NOT a live walk.
-        # The rail builds its own list the same way inside render().
+        # From the cache, not a live folder walk (slow on Drive).
         joints_sorted = sorted(
             state.known_joints(),
             key=lambda j: j.short_number,
@@ -971,7 +808,7 @@ def wire(state: AppState, ctx: dict):
         rail.render(state, ctx)
         bulk_panel.render_candidates(state, ctx, joints_sorted)
 
-        # Auto-select first joint if none selected
+        # Nothing selected yet: pick the first joint.
         if not ctx["selected"]["short"] and joints_sorted:
             select_joint_sync(joints_sorted[0].short_number)
         else:

@@ -1,7 +1,5 @@
-"""Findings panel CSS — panel header, condition badges, the editable
-findings table (row inputs, cell-comp / cell-cond / cell-edit /
-cell-notes / cell-actions widths, add / delete row buttons),
-Save button + Unsaved indicator, Generate CTA, upload-lock pill."""
+"""Findings panel CSS: header, editable table, Save / Unsaved, Generate
+button, upload lock."""
 
 CSS = r"""
 .findings-count {

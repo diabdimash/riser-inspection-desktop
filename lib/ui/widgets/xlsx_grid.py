@@ -1,26 +1,8 @@
-"""Excel xlsx → HTML grid widget.
+"""Renders an .xlsx as an HTML table that looks like Excel.
 
-Renders a generated ``.xlsx`` file as an HTML ``<table>`` mimicking
-Excel's grid (column letters, row numbers, merged cells, column widths,
-row heights, per-cell font/fill/border/alignment).
-
-Used by:
-
-* The Review tab's "Sheet preview" panel.
-* The Single tab's "Generated sheet" panel.
-
-Shared so both tabs render Excel previews identically. Pure function:
-takes a ``Path``, returns an HTML string. No NiceGUI imports.
-
-Bounds detection: ``ws.print_area`` first, with a fallback that scans
-for last-content row/col so unbounded templates don't render their
-1000-row blank tail.
-
-Theme color resolution: workbooks ship their own ``theme1.xml`` palette
-that may override Office defaults — we extract it via ``_wb_theme_palette``
-and pass it through to ``_resolve_theme_color_with_palette`` so accent
-colors render correctly (the riser sheet templates use accent1=#4472C4
-where Office's default would be #5B9BD5).
+Used by the sheet previews in the Review and Single tabs. Theme colours
+come from the workbook's own theme1.xml, since our templates don't use
+the Office default accents.
 """
 
 import logging
@@ -30,11 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 def _parse_print_area(s: str):
-    """Parse a print_area string like '$A$1:$M$45' to (r1, c1, r2, c2).
-
-    Handles single ranges (multi-range print areas use the first range).
-    Returns None if the string is missing or unparseable.
-    """
+    """'$A$1:$M$45' to (r1, c1, r2, c2), first range only. None if it won't parse."""
     if not s:
         return None
     import re
@@ -57,9 +35,8 @@ def _parse_print_area(s: str):
 
 def _effective_bounds(ws, max_row_scan: int = 300,
                       max_col_scan: int = 50) -> tuple[int, int]:
-    """When print_area is empty, scan to find the last row/col that has a
-    value or a real (solid) fill. Used so we don't render the full 1000-row
-    blank tail of an unbounded template. Capped for performance."""
+    """Last row/col with a value or solid fill, for sheets with no print area.
+    Otherwise we'd draw the template's 1000 blank rows."""
     last_row = 1
     last_col = 1
     rmax = min(ws.max_row or 1, max_row_scan)
@@ -78,7 +55,7 @@ def _effective_bounds(ws, max_row_scan: int = 300,
                 if cell.column > last_col:
                     last_col = cell.column
 
-    # Merged ranges can extend the visible bounds even past the anchor cell
+    # merged ranges can reach past their anchor cell
     for mr in ws.merged_cells.ranges:
         if mr.max_row <= rmax and mr.max_row > last_row:
             last_row = mr.max_row
@@ -88,9 +65,7 @@ def _effective_bounds(ws, max_row_scan: int = 300,
     return last_row, last_col
 
 
-# Office default theme palette — used when a workbook references theme
-# colors without bundling its own theme. This covers >95% of user files.
-# Indices follow OOXML's clrScheme order.
+# Office default theme colours, for workbooks without their own theme
 _THEME_COLORS = [
     'ffffff',  # 0: lt1 (background1)
     '000000',  # 1: dk1 (text1)
@@ -108,11 +83,9 @@ _THEME_COLORS = [
 
 
 def _resolve_theme_color(theme_idx, tint: float):
-    """Resolve an OOXML theme color (index + tint) to a 6-char rgb hex.
+    """Theme colour index + tint to rgb hex, or None for a bad index.
 
-    The tint formula is from ECMA-376: in HSL space, tint > 0 lightens
-    toward white (L = L*(1-tint) + tint), tint < 0 darkens toward black
-    (L = L*(1+tint)). Returns None if the index is out of range.
+    Tint works on HSL lightness: > 0 goes toward white, < 0 toward black.
     """
     if theme_idx is None:
         return None
@@ -142,17 +115,9 @@ def _resolve_theme_color(theme_idx, tint: float):
 
 
 def _wb_theme_palette(wb) -> list:
-    """Extract the workbook's theme palette (12 srgb hex strings) from its
-    embedded theme1.xml. Falls back to Office defaults for any element it
-    can't resolve, since some workbooks ship custom accent colors that
-    don't match Office's standard palette.
-
-    Order follows OOXML clrScheme: lt1, dk1, lt2, dk2, accent1..6, hlink,
-    folHlink. Note: in the XML, dk1/lt1 appear in the *opposite* order
-    from how they're indexed (Excel quirk) — we swap them back to match
-    the index expected by cell.fill.fgColor.theme.
-    """
-    palette = list(_THEME_COLORS)  # start with defaults
+    """The workbook's 12 theme colours from theme1.xml, Office defaults for
+    anything missing."""
+    palette = list(_THEME_COLORS)
     try:
         raw = getattr(wb, 'loaded_theme', None)
         if not raw:
@@ -163,14 +128,12 @@ def _wb_theme_palette(wb) -> list:
         if not m:
             return palette
         scheme = m.group(1)
-        # OOXML order in clrScheme element: dk1, lt1, dk2, lt2, accent1..6,
-        # hlink, folHlink. But the *theme index* used in cells maps:
-        # 0=lt1, 1=dk1, 2=lt2, 3=dk2, 4..9=accent1..6, 10=hlink, 11=folHlink.
-        # So we swap dk1<->lt1 and dk2<->lt2 from the XML order.
+        # The XML lists dk1, lt1, dk2, lt2 but cells index them as lt1, dk1,
+        # lt2, dk2, so those pairs are swapped.
         order_xml = ['dk1', 'lt1', 'dk2', 'lt2',
                      'accent1', 'accent2', 'accent3', 'accent4',
                      'accent5', 'accent6', 'hlink', 'folHlink']
-        # Map XML name -> position used by the theme index
+        # XML name -> theme index
         name_to_idx = {
             'lt1': 0, 'dk1': 1, 'lt2': 2, 'dk2': 3,
             'accent1': 4, 'accent2': 5, 'accent3': 6, 'accent4': 7,
@@ -186,7 +149,7 @@ def _wb_theme_palette(wb) -> list:
             if srgb:
                 palette[name_to_idx[name]] = srgb.group(1).lower()
                 continue
-            # sysClr (used for dk1/lt1) carries lastClr as the resolved value
+            # sysClr keeps the actual colour in lastClr
             sys = re.search(r'<a:sysClr[^/]*lastClr="([0-9A-Fa-f]{6})"', inner)
             if sys:
                 palette[name_to_idx[name]] = sys.group(1).lower()
@@ -196,8 +159,7 @@ def _wb_theme_palette(wb) -> list:
 
 
 def _resolve_theme_color_with_palette(theme_idx, tint: float, palette: list):
-    """Same as _resolve_theme_color but uses a provided palette (e.g. one
-    extracted from the workbook) instead of the Office defaults."""
+    """_resolve_theme_color with a given palette instead of the Office one."""
     if theme_idx is None:
         return None
     try:
@@ -226,22 +188,16 @@ def _resolve_theme_color_with_palette(theme_idx, tint: float, palette: list):
 
 
 def _cell_inline_style(cell, palette=None) -> str:
-    """Build an inline CSS string from openpyxl cell formatting.
+    """Inline CSS for a cell's font, fill, alignment and borders.
 
-    Covers bold/italic/size, font color, fill color, alignment, wrap_text,
-    and per-side borders. Theme/indexed colors aren't supported (we silently
-    drop them). Cells without an actual fill (patternType=None) are skipped
-    even if their fgColor.rgb is set, since openpyxl returns '00000000'
-    as a sentinel for "no color" — interpreting that as black caused the
-    whole sheet to render nearly all-black.
+    Fills with no patternType are skipped: openpyxl gives '00000000' for
+    "no colour" and reading that as black turns the whole sheet black.
     """
     styles = []
 
     def _solid_rgb(color_obj):
-        """Return rgb hex (lowercase, 6-char) for a real opaque color.
-        Handles type='rgb' (raw ARGB) and type='theme' (theme idx + tint).
-        Returns None for indexed colors and for the '00xxxxxx' transparent
-        sentinel that Excel uses to mean 'no color set'."""
+        """Lowercase rgb hex for an rgb or theme colour. None for indexed
+        colours and for transparent '00xxxxxx'."""
         if not color_obj:
             return None
         ctype = getattr(color_obj, 'type', None)
@@ -254,7 +210,7 @@ def _cell_inline_style(cell, palette=None) -> str:
             except Exception:
                 return None
             if len(rgb) == 8:
-                # ARGB — alpha 00 means transparent / no color set
+                # ARGB, alpha 00 means no colour
                 if rgb[:2] == '00':
                     return None
                 rgb = rgb[2:]
@@ -321,12 +277,7 @@ def _cell_inline_style(cell, palette=None) -> str:
 
 
 def xlsx_grid_html(xlsx_path: Path) -> str:
-    """Render an xlsx as an HTML grid mimicking Excel.
-
-    Bounds are determined by ws.print_area if defined, otherwise by the
-    sheet's used range (max_row / max_column). Preserves merged cells,
-    column widths, row heights, and per-cell formatting (bold, fills,
-    borders, alignment, text colors)."""
+    """An xlsx as an Excel-looking HTML grid, with merges, sizes and formatting."""
     if not xlsx_path.exists():
         return (
             '<div style="padding:24px;text-align:center;color:var(--muted);">'
@@ -342,14 +293,10 @@ def xlsx_grid_html(xlsx_path: Path) -> str:
             f'Could not read xlsx: {e}</div>'
         )
 
-    # Resolve the workbook's actual theme palette (templates often ship
-    # custom accent colors, e.g. accent1=#4472C4 instead of the Office
-    # default #5B9BD5)
+    # our templates have their own accent colours
     palette = _wb_theme_palette(wb)
 
-    # Bounds: print area first, scan for last-content as fallback (templates
-    # without print_area set max_row=1000 and that produces a 1000-row blank
-    # tail that's both slow and visually broken).
+    # print area, else scan for the last content (max_row can be 1000)
     pa = _parse_print_area(getattr(ws, 'print_area', None))
     if pa:
         r1, c1, r2, c2 = pa
@@ -359,7 +306,7 @@ def xlsx_grid_html(xlsx_path: Path) -> str:
     r2 = min(r2, r1 + 800)
     c2 = min(c2, c1 + 60)
 
-    # Collect cell values + per-cell inline styles
+    # cell values and styles
     cell_values: dict = {}
     cell_styles: dict = {}
     for row in ws.iter_rows(min_row=r1, max_row=r2, min_col=c1, max_col=c2):
@@ -373,7 +320,7 @@ def xlsx_grid_html(xlsx_path: Path) -> str:
             if style:
                 cell_styles[(cell.row, cell.column)] = style
 
-    # Merged ranges (clipped to bounds)
+    # merged ranges, clipped to bounds
     skip: set = set()
     span: dict = {}
     for mr in ws.merged_cells.ranges:
@@ -396,9 +343,8 @@ def xlsx_grid_html(xlsx_path: Path) -> str:
             n = (n - 1) // 26
         return s
 
-    # Column widths from the workbook (Excel units → px ≈ × 7.5)
-    # 16px floor lets narrow spacer columns (e.g. width=2.66) render
-    # close to their actual size instead of being padded out to 48px.
+    # Excel width units to px (about x7.5). Low 16px floor so thin spacer
+    # columns stay thin.
     col_widths_px: dict = {}
     for c in range(c1, c2 + 1):
         cl = col_letter(c)
@@ -406,7 +352,7 @@ def xlsx_grid_html(xlsx_path: Path) -> str:
         if cd and cd.width:
             col_widths_px[c] = max(16, int(cd.width * 7.5))
 
-    # Row heights (points → px ≈ × 1.33)
+    # row heights, points to px (about x1.33)
     row_heights_px: dict = {}
     for r in range(r1, r2 + 1):
         rd = ws.row_dimensions.get(r)
@@ -417,20 +363,20 @@ def xlsx_grid_html(xlsx_path: Path) -> str:
 
     parts = ['<div class="excel-grid-wrap"><table class="excel-grid">']
 
-    # colgroup so column widths render consistently with merges/borders
+    # colgroup keeps widths right with merges and borders
     parts.append('<colgroup><col style="width:42px;">')
     for c in range(c1, c2 + 1):
         w = col_widths_px.get(c, 64)
         parts.append(f'<col style="width:{w}px;">')
     parts.append('</colgroup>')
 
-    # Header row (column letters)
+    # column letters
     parts.append('<thead><tr><th class="excel-corner"></th>')
     for c in range(c1, c2 + 1):
         parts.append(f'<th class="excel-col">{col_letter(c)}</th>')
     parts.append('</tr></thead><tbody>')
 
-    # Data rows
+    # data rows
     for r in range(r1, r2 + 1):
         row_attr = ''
         if r in row_heights_px:

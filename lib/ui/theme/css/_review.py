@@ -1,6 +1,4 @@
-"""Review tab residual CSS — the .review-shell grid layout. Per-component
-styles live in sibling files: _rail.py, _stepper.py, _photo.py,
-_findings.py, _fullscreen.py, _excel.py."""
+"""Review tab layout (.review-shell). Its parts have their own files."""
 
 CSS = r"""
 /* ============================================================

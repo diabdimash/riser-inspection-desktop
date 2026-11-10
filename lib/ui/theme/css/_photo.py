@@ -1,6 +1,5 @@
-"""Photo viewer CSS — photo frame, bezel, filmstrip thumbs, navigation
-arrows, rotate / expand controls overlay, info-pill bar (file / type
-/ joint / RFID), and the warning strip below."""
+"""Photo viewer CSS: frame, filmstrip, arrows, rotate / expand buttons,
+info pills and the warning strip."""
  
 CSS = r"""
 .photo-section {

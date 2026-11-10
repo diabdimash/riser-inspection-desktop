@@ -2,34 +2,10 @@
 
 
 
-"""Audit-trace writer — per-joint Markdown + HTML log.
+"""Per-joint trace log, written as markdown (technical/) and HTML (spreadsheets/).
 
-For each joint that's generated, we drop two trace files:
-
-* ``technical/TRACE_<short>.md``    — developer/QA-facing audit log
-* ``spreadsheets/TRACE_<short>.html`` — inspector-facing summary, opens
-                                        in any web browser without any
-                                        special viewer or library
-
-Both files contain the same information (photos, findings tables,
-fill warnings, output files). The HTML version is styled with inline
-CSS so it renders as a proper document; the Markdown version stays as
-plain text so it can be grepped and diffed.
-
-Public API:
-
-* :class:`PhotoResult`  — per-photo data accumulator
-* :class:`JointResult`  — per-joint data accumulator (contains PhotoResult)
-* :func:`write_trace`   — render and write both files
-
-Callers (today: :mod:`services.sheets`) build the result by hand from
-the joint's photos and call ``write_trace`` with the two target paths.
-Failures during write are not fatal — the trace is a best-effort
-artifact, not the user-facing deliverable.
-
-Historical note: these were previously in ``lib/pipeline.py``. They
-were moved here when the orchestrator was deleted. In 2026-05 the
-writer was extended to produce styled HTML alongside the markdown.
+Both have the same content. The HTML is for inspectors and opens in any
+browser; the markdown is for us to grep and diff.
 """
 
 import html as _html
@@ -46,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 class PhotoResult:
-    """Result of processing one photo."""
+    """Trace data for one photo."""
     __slots__ = (
         "filename", "photo_type", "rotation_degrees",
         "extraction", "fill_result", "warnings",
@@ -62,7 +38,7 @@ class PhotoResult:
 
 
 class JointResult:
-    """Result of processing one joint (4 photos → 3 sheets)."""
+    """Trace data for one joint (4 photos, 3 sheets)."""
     __slots__ = (
         "short_number", "serial_number", "riser_model",
         "photos", "output_files", "trace_file",
@@ -83,24 +59,13 @@ class JointResult:
         self.processed_at: Optional[datetime] = None
 
 
-# ─────────────────────────────────────────────────────────────────────
-# Shared row collection — both writers consume the same structured data
-# ─────────────────────────────────────────────────────────────────────
+# --- Rows shared by both writers ---
 
 def _aggregate_inspectors(photos) -> list:
-    """Build the joint-level "Inspected by" list from per-photo signatures.
+    """Inspected-by list for the joint, one entry per signature, in photo order.
 
-    Returns a list of display strings — one per distinct inspector that
-    signed any photo on the joint, e.g.
-        ["DA — Di Abdimash", "JR (unknown)"]
-
-    Unknown initials (not in the registry) are kept and flagged so the
-    QA reviewer can see them and update the registry. Insertion order is
-    preserved (first-photo-with-this-inspector wins for ordering), which
-    is friendlier than alphabetical when reading a joint chronologically.
-
-    Returns an empty list when no photo carries a signature — caller
-    suppresses the line entirely on legacy joints.
+    Initials not in the inspector registry are kept and marked (unknown).
+    Empty if nobody signed.
     """
     from ... import inspectors as _insp_reg
     seen = {}
@@ -115,20 +80,9 @@ def _aggregate_inspectors(photos) -> list:
 
 
 def _collect_rows(result, extractions_by_type):
-    """Convert the JointResult + extractions into row dicts the two
-    renderers (md + html) can both consume.
+    """Rows both renderers use.
 
-    Returns a dict with the shape:
-        {
-          "photos": [ {n, file, type, rotation, warnings}, ... ],
-          "findings_by_type": {
-              "BOX": {
-                "rows": [ {comp, cond, raw, notes, warnings}, ... ],
-                "extraction_warnings": [str, ...],
-              },
-              ...
-          },
-        }
+    Returns {"photos": [...], "findings_by_type": {type: {rows, extraction_warnings}}}.
     """
     spec = get_spec(result.riser_model)
 
@@ -137,9 +91,7 @@ def _collect_rows(result, extractions_by_type):
         ptype = pr.photo_type or "UNKNOWN"
         rot = f"{pr.rotation_degrees}°" if pr.rotation_degrees else "none"
         warns = "; ".join(pr.warnings) if pr.warnings else ""
-        # Signature lives on the Extraction; PhotoResult holds it
-        # indirectly. Render as initials + full name when known, just
-        # initials when unknown, em-dash when blank.
+        # initials plus name if we know them
         sig = None
         if pr.extraction is not None:
             sig = getattr(pr.extraction, "signature", None)
@@ -186,12 +138,10 @@ def _collect_rows(result, extractions_by_type):
     return {"photos": photos, "findings_by_type": findings_by_type}
 
 
-# ─────────────────────────────────────────────────────────────────────
-# Markdown renderer (developer / QA grep target)
-# ─────────────────────────────────────────────────────────────────────
+# --- Markdown ---
 
 def _render_markdown(result, rows, fill_warnings, sheets_written):
-    """Render the audit trace as Markdown text. Returns a single string."""
+    """Trace as markdown text."""
     lines = []
     ts = (result.processed_at.strftime("%Y-%m-%d %H:%M:%S")
           if result.processed_at else "?")
@@ -199,10 +149,7 @@ def _render_markdown(result, rows, fill_warnings, sheets_written):
     lines.append(f"# Inspection Trace: Joint {result.short_number}")
     lines.append(f"Serial: {result.serial_number or 'NOT FOUND'}")
     lines.append(f"Model: {result.riser_model}")
-    # "Inspected by" — aggregate distinct signatures across the joint's
-    # photos. One line listing each inspector with their full name; if
-    # nobody signed, the line is suppressed to avoid noise on legacy
-    # joints. Per-photo detail still lives in the Photos table below.
+    # skip the line if nobody signed
     insps = _aggregate_inspectors(result.photos)
     if insps:
         lines.append(f"Inspected by: {', '.join(insps)}")
@@ -268,14 +215,10 @@ def _render_markdown(result, rows, fill_warnings, sheets_written):
     return "\n".join(lines)
 
 
-# ─────────────────────────────────────────────────────────────────────
-# HTML renderer (inspector-facing, self-contained styled document)
-# ─────────────────────────────────────────────────────────────────────
+# --- HTML ---
 
-# Inline CSS — keeps the HTML self-contained so inspectors can open it
-# straight from gdrive without any external resource. Conservative
-# styling: easy on the eyes, clear hierarchy, condition cells colored
-# by severity (green 1-2, amber 3, red 4-5).
+# Inline CSS so the file opens straight from Drive with nothing else needed.
+# Condition colours: green 1-2, amber 3, red 4-5.
 _HTML_CSS = """\
 * { box-sizing: border-box; }
 body {
@@ -326,7 +269,7 @@ li { margin: 2px 0; }
 
 
 def _cond_class(condition):
-    """Return the CSS class for a condition cell based on its value."""
+    """CSS class for a condition cell."""
     try:
         c = int(condition)
     except (ValueError, TypeError):
@@ -335,19 +278,14 @@ def _cond_class(condition):
 
 
 def _esc(s):
-    """HTML-escape a value (None → empty string)."""
+    """HTML-escape a value; None gives an empty string."""
     if s is None:
         return ""
     return _html.escape(str(s))
 
 
 def _render_html(result, rows, fill_warnings, sheets_written):
-    """Render the audit trace as a styled HTML document. Returns a
-    single string starting with <!DOCTYPE html>.
-
-    Self-contained: inline CSS, no external assets. Opens cleanly in
-    any browser on any platform.
-    """
+    """Trace as a standalone HTML page."""
     ts = (result.processed_at.strftime("%Y-%m-%d %H:%M:%S")
           if result.processed_at else "?")
     short = _esc(result.short_number)
@@ -384,7 +322,6 @@ def _render_html(result, rows, fill_warnings, sheets_written):
             out.append(f"<li>{_esc(err)}</li>")
         out.append("</ul></div>")
 
-    # Photos
     out.append("<h2>Photos</h2>")
     out.append("<table>")
     out.append("<thead><tr>"
@@ -402,7 +339,6 @@ def _render_html(result, rows, fill_warnings, sheets_written):
         )
     out.append("</tbody></table>")
 
-    # Findings tables
     for ptype in ("BOX", "PIN", "RH BOX", "RH PIN"):
         if ptype not in rows["findings_by_type"]:
             continue
@@ -458,10 +394,6 @@ def _render_html(result, rows, fill_warnings, sheets_written):
     return "\n".join(out)
 
 
-# ─────────────────────────────────────────────────────────────────────
-# Public entry point
-# ─────────────────────────────────────────────────────────────────────
-
 def write_trace(
     result: JointResult,
     *,
@@ -471,19 +403,10 @@ def write_trace(
     box_fill=None, pin_fill=None, mt_fill=None,
     sheets_written: list = None,
 ) -> Path:
-    """Write the audit trace as both Markdown (developer-facing) and
-    HTML (inspector-facing) at the explicit paths given.
+    """Write the markdown and HTML trace files and return the markdown path.
 
-    Arguments are keyword-only so callers can't accidentally swap the
-    md / html paths — getting that wrong would silently put each file
-    in the wrong subfolder.
-
-    Returns the markdown path (for the caller's records). The HTML
-    path is only used as an output; nothing reads it back.
-
-    Component / damage / location names in the trace are rendered using
-    the spec for ``result.riser_model`` so FT-H joints show DPG as
-    "dowel pin groove" etc.
+    Keyword-only so the two paths can't get swapped by accident. Names use
+    the joint's riser model spec.
     """
     sheets_written = sheets_written or []
 

@@ -5,11 +5,8 @@
 
 
 
-"""Rail CSS — joint list on the left of the Review tab.
- 
-Includes the rail head (search + filter chips), the joint list rows,
-the per-row status indicator (st-dot), filter toggle, and the loading
-shimmer used while a joint's photos are being read from disk."""
+"""Review tab joint list: search, filter chips, rows, status dots and the
+loading shimmer."""
  
 CSS = r"""
 .rail {

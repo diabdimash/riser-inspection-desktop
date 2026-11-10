@@ -12,7 +12,7 @@ from lib.status import clear_pending_upload, read_pending_upload, write_pending_
 
 
 class FakeSession:
-    """Answers every request with ``reply``, or raises it; counts calls."""
+    """Answers every request with `reply`, or raises it. Counts calls."""
 
     def __init__(self, reply):
         self.reply = reply

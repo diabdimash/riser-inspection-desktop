@@ -2,28 +2,10 @@
 
 
 
-"""Cell coordinates for the FT-H Box inspection sheet template.
+"""Cell coordinates for the FT-H Box sheet (OPS-570-SF-1032 Rev 06).
 
-Sub-field keys match HMF Notation Standard v0.8 (zones A-D where applicable):
-    wall, sg_pit, sg_scor  - line components (4 zones on FT-H Box)
-    wall, isf_pit, isf_scor - Main Tube (zone A only on FT-H, no LP section)
-
-Differences from HMF Box:
-  * Line components (C, K, H1, H2, B) have 4 zones on Wall and Seal Groove
-    instead of 3 (Wall) / 2 (SG). Inspectors write A, B, C, D in order;
-    the parser maps to the sheet columns:
-        - Wall sheet columns: A, B1, B2, C → internal A, B, C, D
-        - SG sheet columns:   A, B, C1, C2 → internal A, B, C, D
-  * MT has only zone A on Wall and Initial Seal Area Finish.
-  * MT has no Lifting Tool Profile section on FT-H Box (LP findings on
-    a Box photo are dropped with a warning by the routing pipeline).
-  * Section labels differ from HMF ("ID Wall Conditions", "Seal Groove
-    Surface Finish", "Through Bore Conditions", "Initial Seal Area Finish",
-    "Mud Boost") but the routing logic treats them as identical to the HMF
-    equivalents.
-
-Coordinates verified against FT-H_Box_Annual_Inspection_Sheet.xlsx
-(Doc OPS-570-SF-1032 Rev 06).
+Unlike HMF, lines have 4 zones (A-D) on Wall and SG, MT has only zone A
+and there's no LP section. Section labels differ from HMF but route the same.
 """
 
 CONFIG = {
@@ -32,10 +14,8 @@ CONFIG = {
     "template_file": "FTH_BOX.xlsx",
     "sheet_name":    "BOX END",
 
-    # Inspector and software use A/B/C/D uniformly. Merit's FT-H JSON
-    # template uses A/B1/B2/C on wall fields and A/B/C1/C2 on surface
-    # finish fields. Translation is applied only inside the Merit
-    # payload builder, never in the sheets or the UI.
+    # we use A/B/C/D everywhere; Merit wants A/B1/B2/C for wall and A/B/C1/C2
+    # for finish fields, so only the Merit payload builder translates
     "merit_zone_maps": {
         "wall":     {"A": "A", "B": "B1", "C": "B2", "D": "C"},
         "sg_pit":   {"A": "A", "B": "B",  "C": "C1", "D": "C2"},
@@ -45,8 +25,8 @@ CONFIG = {
     },
 
     "meta": {
-        "serial":  "B5",   # Serial / Joint No. value cell (merged B5:K6)
-        "rfid":    "L5",   # RFID Tag No. value cell (merged L5:P6)
+        "serial":  "B5",   # merged B5:K6
+        "rfid":    "L5",   # merged L5:P6
     },
 
     "components": {
@@ -59,9 +39,9 @@ CONFIG = {
             "name": "Choke Line (Box)",
             "overall": "D22",
             "notes":   "D23",
-            # Wall sheet labels A/B1/B2/C → internal A/B/C/D
+            # sheet labels A/B1/B2/C
             "wall":    {"A": "E43",  "B": "H43",  "C": "K43", "D": "N43"},
-            # SG sheet labels A/B/C1/C2 → internal A/B/C/D
+            # sheet labels A/B/C1/C2
             "sg_pit":  {"A": "E55",  "B": "H55",  "C": "K55", "D": "N55"},
             "sg_scor": {"A": "E58",  "B": "H58",  "C": "K58", "D": "N58"},
         },
@@ -93,17 +73,11 @@ CONFIG = {
             "name": "MAINTUBE (Box)",
             "overall":  "D215",
             "notes":    "D216",
-            # MT has only zone A on FT-H Box. The sheet template includes
-            # cells at E/H/K columns visually similar to HMF, but per the
-            # spec these are not used — only the first column (E) carries
-            # data. Writing zones B/C/D to MT on FT-H emits a warning via
-            # the zone-unused check in fill._apply_clause.
+            # zone A only; the sheet has more columns but they're unused, other zones warn in fill
             "wall":     {"A": "E231"},
             "isf_pit":  {"A": "E236"},
             "isf_scor": {"A": "E239"},
-            # No Lifting Tool Profile sub-fields: FT-H Box MT has no LP
-            # section. LP findings on a Box photo are dropped with a
-            # warning at the normalization layer (see fill.py).
+            # no LP section, fill.py drops LP on Box with a warning
         },
         "B": {
             "name": "Mud Boost (Box)",

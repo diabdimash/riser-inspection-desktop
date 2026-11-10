@@ -1,14 +1,4 @@
-"""Progress widgets — bars and spinners for long-running ops.
-
-* :func:`progress_bar_html` — horizontal fill bar with optional label.
-  Used by the dashboard project-progress strip and the bulk extract
-  panel during multi-photo extraction.
-* :func:`spinner_html` — inline animated loader. Drop into a button
-  or status line while an async op is in flight.
-
-These are pure HTML strings; layout containers (``ui.html``) live in
-the views.
-"""
+"""Progress bars and spinners."""
 
 from typing import Optional
 
@@ -21,13 +11,9 @@ def progress_bar_html(
     show_pct: bool = True,
     show_count: bool = True,
 ) -> str:
-    """Build a progress bar with optional label/count/percent.
+    """Progress bar with optional label, count and percent.
 
-    ``done`` and ``total`` are clamped: if ``total <= 0`` we render an
-    empty bar at 0 % rather than dividing by zero. Labels and counts
-    are individually toggleable so callers can compose just the parts
-    they want (the dashboard wants a label + count + percent, the bulk
-    panel just wants a percent under the bar).
+    `total <= 0` gives an empty bar at 0%.
     """
     pct = 0
     if total > 0:
@@ -56,7 +42,7 @@ def progress_bar_html(
 
 
 def spinner_html(size: int = 14, label: Optional[str] = None) -> str:
-    """Inline animated spinner. ``size`` is in CSS pixels."""
+    """Inline spinner. `size` is in px."""
     label_html = (
         f'<span style="margin-left:8px;color:var(--muted);">{label}</span>'
         if label else ''

@@ -1,6 +1,5 @@
-"""Fullscreen image viewer CSS — modal dialog with zoom in / zoom out,
-fit / 100% buttons, draggable canvas. Distinct from .fs-thumb (which
-lives with the filmstrip styles in _photo.py)."""
+"""Fullscreen photo viewer CSS: zoom, fit / 100%, drag to pan.
+.fs-thumb is a filmstrip thing and lives in _photo.py."""
 
 CSS = r"""
 .fs-viewer {

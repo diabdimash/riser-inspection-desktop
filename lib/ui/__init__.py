@@ -1,17 +1,4 @@
-"""Riser Inspection System — UI package.
-
-Modular NiceGUI interface, restyled to match the v2 design:
-    ui/
-      __init__.py    ← this file: shell (header, project strip, tabs)
-      state.py       ← shared state management
-      theme.py       ← design system CSS + small render helpers
-      helpers.py     ← image/excel utilities + finding row builders
-      dashboard.py   ← KPIs + progress + joints panel
-      review.py      ← rail + stepper + photo + findings + generate
-      upload.py      ← Merit login / pending uploads
-      reports.py     ← KPIs + alerts + activity + reports list
-      single.py      ← one-off photo test
-"""
+"""NiceGUI app shell: header, project strip, tabs and the folder picker."""
 
 import asyncio
 import logging
@@ -43,18 +30,16 @@ _TABS = [
 
 
 def _build_ui():
-    """Assemble the complete UI."""
+    """Build the whole page."""
 
-    # ---- Strip NiceGUI's default flex-row classes from the content
-    # container so our header / strip / tabs / page panels stack
-    # full-width vertically. -----
+    # Drop NiceGUI's default row layout so everything stacks full width.
     ui.query('.nicegui-content').classes(
         remove='row q-pa-md gap-4 items-start items-center justify-center'
     ).classes(add='column items-stretch') \
      .style('padding:0;gap:0;width:100%;max-width:none;')
     ui.query('.q-page').style('padding:0;')
 
-    # ---- Head: fonts + global CSS ----
+    # --- Fonts and CSS ---
     ui.add_head_html(
         '<link rel="preconnect" href="https://fonts.googleapis.com">'
         '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
@@ -64,7 +49,7 @@ def _build_ui():
     )
     ui.add_head_html(f"<style>{CSS}</style>")
 
-    # ---- Header ----
+    # --- Header ---
     with ui.element("header").classes("app-header"):
         ui.html(
             '<div class="brand">'
@@ -78,12 +63,8 @@ def _build_ui():
             ui.html('<span class="label">Project folder</span>')
             path_input = ui.input(placeholder=r"G:\My Drive\Project_Folder") \
                 .props("borderless dense dark")
-            # Browse button — opens server-side folder picker.
-            # The whole content (icon + label) is wrapped in ONE
-            # inline-flex span. Using a single self-contained span
-            # avoids relying on display:contents flattening of
-            # NiceGUI's <div class="nicegui-html"> wrapper, which
-            # has been unreliable across versions.
+            # Browse opens our folder picker. Icon and label sit in one span
+            # because NiceGUI's html wrapper div messes up the layout otherwise.
             browse_btn = ui.element("button").classes("load-btn")
             with browse_btn:
                 ui.html(
@@ -97,13 +78,10 @@ def _build_ui():
                     '<span>Browse</span>'
                     '</span>'
                 )
-            # Load button — primary action
             load_btn = ui.element("button").classes("load-btn load-primary")
             with load_btn:
                 ui.html('<span class="lbtn-inner"><span>Load</span></span>')
-            # Refresh button — re-scan disk status for all joints
-            # (the cache's manual escape hatch for files changed
-            # outside the app). No-ops when no project is loaded.
+            # Refresh re-scans every joint, for files changed outside the app.
             refresh_btn = ui.element("button").classes("load-btn")
             with refresh_btn:
                 ui.html(
@@ -120,22 +98,18 @@ def _build_ui():
                     '</span>'
                 )
 
-    # ---- Project strip ----
+    # --- Project strip ---
     project_strip = ui.element("div").classes("project-strip")
     with project_strip:
         project_info = ui.html(
             'No project loaded — paste a folder path above or click Browse, '
             'then press Load'
         ).classes("project-strip-inner empty")
-        # "Synced HH:MM" hint — when the status cache was last warmed.
-        # The overview (counts, pills, rail) is read from that cache,
-        # so this tells the user how fresh it is and that Refresh
-        # re-scans. External changes (teammates on Drive) aren't
-        # auto-detected; this keeps that honest. Pinned to the strip's
-        # right end, out of the layout, so it never moves anything else.
+        # "Synced HH:MM": when we last scanned. Changes made by others on
+        # Drive don't show up until Refresh, so the user should see this.
         synced_label = ui.html('<span class="synced-hint"></span>').classes("synced-slot")
 
-    # ---- Tab bar ----
+    # --- Tab bar ---
     panels: dict = {}
     buttons: dict = {}
     counts: dict = {}
@@ -169,7 +143,7 @@ def _build_ui():
 
     state.register_tab_count_setter(set_tab_count)
 
-    # ---- Tab panels ----
+    # --- Tab panels ---
     panel_dash = ui.element("main").classes("page")
     with panel_dash:
         refresh_dash = build_dashboard(state)
@@ -195,12 +169,8 @@ def _build_ui():
         build_single()
     panels["single"] = panel_single
 
-    # Register each tab's refresh so state.refresh_views() (a real
-    # method now, not a monkeypatched attribute) can bring every tab's
-    # cached rendering up to date. Used by cross-tab actions — e.g. a
-    # Merit upload changes a joint's status the dashboard pill AND the
-    # review rail must reflect immediately, not on the next manual
-    # Refresh.
+    # So state.refresh_views() can redraw every tab, e.g. after a Merit
+    # upload changes a joint's status.
     state.on_refresh(refresh_dash)
     state.on_refresh(refresh_review)
     state.on_refresh(refresh_upload)
@@ -208,9 +178,7 @@ def _build_ui():
 
     buttons["dashboard"].classes(add="active")
 
-    # =================================================================
-    # Project info strip rendering (single-line, centered)
-    # =================================================================
+    # --- Project info strip ---
     def render_project_info():
         if not state.project:
             project_info.classes(add="empty")
@@ -244,11 +212,8 @@ def _build_ui():
         project_info.classes(remove="empty")
         project_info.content = "".join(items)
 
-    # =================================================================
-    # Folder picker dialog
-    # =================================================================
+    # --- Folder picker ---
     async def open_folder_picker():
-        # Resolve start path
         start = (path_input.value or "").strip().strip('"').strip("'")
         if start:
             try:
@@ -264,10 +229,8 @@ def _build_ui():
         else:
             start_path = Path.home()
 
-        # Detect available drive letters on Windows so the user can
-        # jump between C: / D: / G: etc. without having to navigate
-        # up to a virtual "Computer" root (Path.parent stops at the
-        # drive root). Empty list on Mac/Linux — drives strip hides.
+        # Drive letters on Windows, so you can jump between C:, G: etc.
+        # (Path.parent stops at the drive root). Empty elsewhere.
         drives: list[Path] = []
         if os.name == "nt":
             for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
@@ -279,20 +242,13 @@ def _build_ui():
                     # exists() can raise on disconnected mapped drives
                     pass
 
-        # Two paths tracked separately:
-        #   cur["path"]      — the folder currently being viewed
-        #                      (changes on Up/Home/double-click/drive)
-        #   selected["path"] — the folder that will be returned when
-        #                      Select is clicked. Defaults to cur,
-        #                      but a single-click on a row in the
-        #                      list sets it to that row's folder
-        #                      (same OS file picker convention).
+        # cur is the folder being viewed, selected is what Select returns
+        # (a single click on a row selects it without opening it).
         cur = {"path": start_path}
         selected = {"path": start_path}
 
         with ui.dialog() as dialog:
             with ui.element("div").classes("folder-picker"):
-                # header
                 with ui.element("div").classes("fp-header"):
                     ui.html(
                         '<h3>Select project folder</h3>'
@@ -300,13 +256,10 @@ def _build_ui():
                         '<span class="mono">_config.xlsx</span> and joint '
                         'subfolders.</div>'
                     )
-                # Path bar — two rows:
-                #   1. nav controls (drive chips + Up + Home)
-                #   2. the current path (full width of its own row,
-                #      so long paths get more breathing room)
+                # Path bar: nav buttons on one row, the current path on its own row.
                 with ui.element("div").classes("fp-pathbar"):
                     with ui.element("div").classes("fp-pathbar-nav"):
-                        # Drive strip — only on Windows, only when 2+ drives
+                        # Drive buttons only when there are 2+ drives
                         drive_btns: dict[str, "ui.element"] = {}
                         if len(drives) >= 2:
                             with ui.element("div").classes("fp-drives"):
@@ -314,7 +267,7 @@ def _build_ui():
                                     d_btn = ui.element("button") \
                                         .classes("fp-drive")
                                     with d_btn:
-                                        # "C:" not "C:\\" — cleaner label
+                                        # show "C:" rather than "C:\\"
                                         ui.html(drive.drive or str(drive),
                                                 tag='span')
                                     d_btn.on(
@@ -348,12 +301,8 @@ def _build_ui():
                                 '</span>'
                             )
                     path_text = ui.html('')
-                # list
                 list_div = ui.element("div").classes("fp-list")
-                # Footer — stacks vertically: selected path on top
-                # (full width, ellipsis-truncated), action buttons on
-                # the bottom right. Decoupling these means long paths
-                # never push the buttons off-screen.
+                # Selected path above the buttons so a long path can't push them off screen.
                 with ui.element("div").classes("fp-footer"):
                     sel_html = ui.html('')
                     with ui.element("div").classes("fp-actions"):
@@ -365,26 +314,14 @@ def _build_ui():
                             ui.html("Select this folder", tag='span')
 
         def _wrap_at_separators(s: str) -> str:
-            """Insert U+200B (zero-width space) after each path
-            separator so the browser only line-breaks at separators,
-            never mid-segment. Combined with `word-break: keep-all;
-            overflow-wrap: normal` on the target element, this
-            guarantees lines like:
-                G:\\Shared drives\\
-                5.1 - Field Operations\\
-                1. Project Folder Structure
-            instead of mid-word breaks like ``Field Op / erations``."""
+            """Add a zero-width space after each separator so long paths wrap
+            at separators instead of mid-word (needs word-break: keep-all in CSS)."""
             return s.replace("/", "/\u200b").replace("\\", "\\\u200b")
 
         def refresh_list():
             cur_path = cur["path"]
             cur_path_str = str(cur_path)
             sel_path_str = str(selected["path"])
-            # Both the path bar (current folder being viewed) and the
-            # footer (currently SELECTED folder — may differ if user
-            # single-clicked a row) get the full path. We insert
-            # zero-width spaces after each separator so the path
-            # only wraps at separators when the line is too long.
             cur_wrapped = _wrap_at_separators(cur_path_str)
             sel_wrapped = _wrap_at_separators(sel_path_str)
             path_text.content = (
@@ -397,8 +334,7 @@ def _build_ui():
                 f'<span class="v" title="{sel_path_str}">{sel_wrapped}</span>'
                 '</div>'
             )
-            # Mark the active drive button so the user can see at a
-            # glance which drive they're on.
+            # highlight the current drive
             if drive_btns:
                 cur_drive = (cur_path.drive or "").rstrip("\\").rstrip(":")
                 for key, db in drive_btns.items():
@@ -410,9 +346,7 @@ def _build_ui():
             list_div.clear()
             with list_div:
                 try:
-                    # Read in the background with a time limit: a folder on
-                    # Google Drive that does not answer must not freeze the
-                    # page (see _list_subfolders).
+                    # Time-limited so a stuck Drive folder doesn't freeze the page.
                     try:
                         folders = call_with_timeout(
                             _list_subfolders, cur_path,
@@ -431,9 +365,7 @@ def _build_ui():
                         )
                     for entry, has_config in folders:
 
-                        # Filled folder glyph reads better than the
-                        # outline at 16px — accent fill for projects,
-                        # muted gray for plain folders.
+                        # accent folder icon for projects, grey for the rest
                         if has_config:
                             icon_svg = (
                                 '<svg viewBox="0 0 24 24" '
@@ -458,8 +390,7 @@ def _build_ui():
                             '<span class="project-tag">PROJECT</span>'
                             if has_config else ''
                         )
-                        # Hover-revealed chevron — no chrome by default,
-                        # subtle ">" only when the user is over the row.
+                        # chevron only shows on hover
                         chev_svg = (
                             '<svg class="chev" viewBox="0 0 24 24" '
                             'fill="none" stroke="currentColor" '
@@ -469,11 +400,6 @@ def _build_ui():
                             '<polyline points="9 18 15 12 9 6"/></svg>'
                         )
 
-                        # Mark this row as the selected one if its
-                        # path matches the tracked selection. CSS
-                        # styles .fp-entry.selected with an accent
-                        # background so the user can see what will
-                        # be returned when they click Select.
                         row_classes = "fp-entry"
                         if entry == selected["path"]:
                             row_classes += " selected"
@@ -487,12 +413,7 @@ def _build_ui():
                                 f'{chev_svg}'
                                 '</span>'
                             )
-                        # Single-click selects, "double-click" (two
-                        # clicks on the same row within 400 ms)
-                        # navigates. We detect dbl-click manually
-                        # because re-rendering the row on the first
-                        # click destroys the DOM node, breaking the
-                        # browser's native dblclick event coalescing.
+                        # click selects, double click opens (see pick)
                         btn.on("click", lambda e=entry: pick(e))
                 except PermissionError:
                     ui.html(
@@ -503,20 +424,13 @@ def _build_ui():
                         f'<div class="fp-error">{ex}</div>'
                     )
 
-        # Manual double-click detection — record (path, timestamp)
-        # of the last single-click. If the next click hits the same
-        # path within DBLCLICK_MS milliseconds, treat as a double-
-        # click and navigate; otherwise just update the selection.
-        # This works around NiceGUI's flaky native dblclick event
-        # (re-rendering on the first click destroys the DOM node
-        # the second click would have landed on).
+        # We detect double clicks ourselves: the first click re-renders the
+        # list, so the browser's dblclick never fires on the same node.
         DBLCLICK_MS = 400
         last_pick = {"path": None, "t": 0.0}
 
         def pick(p: Path):
-            """Single-click handler. Updates the selection. If this
-            is the second click on the same row within DBLCLICK_MS,
-            also navigates into the folder."""
+            """Select a row, or open it on a second click within DBLCLICK_MS."""
             now = time.monotonic() * 1000  # ms
             is_dbl = (
                 last_pick["path"] == p
@@ -531,10 +445,7 @@ def _build_ui():
                 refresh_list()
 
         def navigate(p: Path):
-            """Double-click / Up / Home / drive button handler — change
-            the folder being viewed. Selection resets to the new
-            current folder so Select returns this directory if the
-            user doesn't pick a row inside it."""
+            """Open a folder and select it too."""
             cur["path"] = p
             selected["path"] = p
             refresh_list()
@@ -557,24 +468,19 @@ def _build_ui():
 
     browse_btn.on("click", open_folder_picker)
 
-    # =================================================================
-    # Project loading (async with spinner)
-    # =================================================================
+    # --- Project loading ---
     def _set_load_busy(busy: bool):
-        # CSS class approach — much more reliable than clearing/recreating
-        # inner content. The .is-loading rule overlays a spinner via ::after
-        # and hides the original button text.
+        # .is-loading swaps the button text for a CSS spinner
         if busy:
             load_btn.classes(add="is-loading")
         else:
             load_btn.classes(remove="is-loading")
 
     async def _prime_with_progress(phase: str = "Scanning joints"):
-        """Run the background prime() pass with a live progress
-        notification, so Load/Refresh visibly shows it's working (and how
-        far along) on large projects over Google Drive instead of looking
-        hung. Returns the notification so the caller can update/dismiss it
-        after the (on-thread) view rebuild that follows."""
+        """Run state.prime() off the UI thread with a progress notification.
+
+        Returns the notification so the caller can dismiss it after the views rebuild.
+        """
         loop = asyncio.get_event_loop()
         notif = ui.notification(f"{phase}…", spinner=True, timeout=None,
                                 position="bottom-right")
@@ -589,15 +495,12 @@ def _build_ui():
             await loop.run_in_executor(None, state.prime)
         finally:
             timer.cancel()
-        # The tab rebuild that follows runs on the UI thread (it has to
-        # build elements), so its spinner can't animate — but the label
-        # tells the user what's happening between scan and done.
+        # The rebuild blocks the UI thread so the spinner freezes; at least say what's going on.
         notif.message = "Building views…"
         return notif
 
     def _warn_no_tesseract():
-        """Without Tesseract photos are not turned upright before they are
-        read, and sideways markings are misread: say so plainly."""
+        """Warn if Tesseract is missing, since then photos aren't rotated upright."""
         from ..image_prep import tesseract_found
         if not tesseract_found():
             ui.notify(
@@ -608,8 +511,7 @@ def _build_ui():
             )
 
     def _warn_unscanned():
-        """Say which joints Drive did not answer for, so they are not
-        mistaken for joints with no photos."""
+        """List joints Drive didn't answer for, so they don't look empty."""
         missed = list(getattr(state, "_unscanned", []) or [])
         if not missed:
             return
@@ -621,9 +523,7 @@ def _build_ui():
         )
 
     def _update_synced():
-        """Refresh the 'Synced HH:MM' hint from the last prime, and flag
-        any joints that couldn't be scanned (slow/mid-sync Drive folders)
-        so they don't silently read as empty."""
+        """Update the "Synced HH:MM" hint and flag unscanned joints."""
         ts = getattr(state, "_primed_at", None)
         if not ts:
             synced_label.content = '<span class="synced-hint"></span>'
@@ -648,8 +548,7 @@ def _build_ui():
             return
 
         _set_load_busy(True)
-        # Small real sleep so the browser actually paints the spinner before
-        # we start the (possibly several-second) load_project call.
+        # let the browser paint the spinner before the slow load
         await asyncio.sleep(0.05)
 
         try:
@@ -657,8 +556,7 @@ def _build_ui():
             from ..slow_io import DriveTimeout, run_with_timeout
             clean = path.strip().strip('"').strip("'").strip()
 
-            # Off the UI thread and time-limited: a folder on Google Drive
-            # that does not answer must not freeze the page or spin forever.
+            # Off the UI thread with a time limit, so a stuck Drive folder can't hang the page.
             try:
                 config_path = await run_with_timeout(
                     _find_config, clean, timeout=LOAD_FOLDER_SECS, what=clean)
@@ -681,14 +579,10 @@ def _build_ui():
             state.joints = {}
             state.invalidate_all()
 
-            # Warm the per-joint status cache in one background pass so
-            # the tab refreshes below read RAM instead of walking the
-            # (slow, on Google Drive) folder tree per joint. The event
-            # loop stays free during this await — the Load spinner keeps
-            # animating and the UI stays responsive instead of freezing.
+            # Scan all joints once in the background so the tab refreshes
+            # below read from memory instead of hitting Drive per joint.
             _prime_notif = await _prime_with_progress()
 
-            # Render strip + refresh tabs (now cache-hot, so fast)
             render_project_info()
             refresh_dash()
             refresh_review()
@@ -707,11 +601,9 @@ def _build_ui():
             _set_load_busy(False)
 
     async def on_refresh_async():
-        """Manual re-sync — drop the status cache, re-scan every joint
-        in the background, and repaint the tabs. This is the escape
-        hatch for files changed OUTSIDE the app (a teammate on Drive,
-        a manual file move); everything the app itself does already
-        invalidates precisely.
+        """Drop the cache, re-scan every joint and redraw the tabs.
+
+        Only needed for changes made outside the app (a teammate on Drive, a manual move).
         """
         if not state.project:
             ui.notify("No project loaded", type="warning")
@@ -748,14 +640,10 @@ BROWSE_SECS = 15
 
 
 def _list_subfolders(path: Path) -> list:
-    """``[(subfolder, is_project)]`` for the Browse dialog, sorted by name.
+    """Return [(subfolder, is_project)] sorted by name, for the Browse dialog.
 
-    A subfolder is marked as a project when it holds a ``_config.xlsx``.
-    That is one quick check per subfolder: opening every subfolder to look
-    through its files, as this used to, meant hundreds of Drive reads to
-    show one project folder, and a single joint folder Drive would not
-    serve froze the page. A project whose config has another name is
-    still opened the same way; it only lacks the PROJECT tag here.
+    is_project only checks for _config.xlsx, one quick check per folder, since
+    listing every subfolder on Drive is slow. Other config names just miss the tag.
     """
     entries = sorted(path.iterdir(), key=lambda p: p.name.lower())
     out = []
@@ -770,16 +658,17 @@ def _list_subfolders(path: Path) -> list:
     return out
 
 
-# How long Load waits for the project folder, and for its config file
-# (which Google Drive may have to download first).
+# Load timeouts for the folder and the config file (Drive may need to download it).
 LOAD_FOLDER_SECS = 30
 LOAD_CONFIG_SECS = 60
 
 
 def _find_config(clean: str) -> Path:
-    """The project's config workbook, from the path typed into the bar:
-    the folder's _config.xlsx, its only "*config*.xlsx", or the workbook
-    itself. Raises ValueError with what to tell the user."""
+    """Find the config workbook for the typed path.
+
+    Tries the path itself if it's an .xlsx, then _config.xlsx, then a single
+    "*config*.xlsx". Raises ValueError with a message for the user.
+    """
     folder = Path(clean)
     if folder.suffix.lower() == ".xlsx" and folder.exists():
         return folder
@@ -800,7 +689,7 @@ def _find_config(clean: str) -> Path:
 
 
 def start_app():
-    """Entry point — build UI and start server."""
+    """Build the UI and start the server."""
     _build_ui()
     ui.run(
         title="Riser Inspection System",

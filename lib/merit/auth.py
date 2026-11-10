@@ -1,12 +1,6 @@
-"""Merit authentication — login, session cookies, credential storage.
+"""Merit login and session cookies.
 
-Handles the full auth lifecycle:
-    auth = MeritAuth(base_url="https://merit.mertonriser.com")
-    auth.login("user@example.com", "password")
-    # ... use auth.session / auth.headers / auth.cookies for API calls
-    auth.logout()
-
-Credentials can be saved/loaded for headless operation.
+Log in, then use auth.session / auth.headers for API calls.
 """
 
 import json
@@ -41,9 +35,7 @@ class MeritAuth:
         self._authenticated = False
         self._email: Optional[str] = None
 
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
+    # --- Public API ---
 
     @property
     def is_authenticated(self) -> bool:
@@ -55,7 +47,7 @@ class MeritAuth:
 
     @property
     def headers(self) -> Dict[str, str]:
-        """Standard headers for Merit API requests."""
+        """Headers for Merit API requests."""
         return {
             "Content-Type": "application/json",
             "Accept": "application/json, text/plain, */*",
@@ -68,14 +60,10 @@ class MeritAuth:
         }
 
     def login(self, email: str, password: str) -> bool:
-        """Authenticate with Merit. Returns True on success.
-
-        Raises MeritAuthError on definitive failure (bad credentials).
-        Returns False on transient failure (network issues).
-        """
+        """Log in. False on network trouble, MeritAuthError if Merit says no."""
         logger.info("Logging in to Merit as %s", email)
 
-        # Establish session cookie by hitting the login page
+        # load the login page first to get a session cookie
         try:
             self.session.get(
                 f"{self.base_url}/login.html",
@@ -105,7 +93,6 @@ class MeritAuth:
             logger.error("Login returned HTTP %d", resp.status_code)
             return False
 
-        # Interpret response
         try:
             data = resp.json()
             if data.get("error"):
@@ -113,7 +100,7 @@ class MeritAuth:
                     f"Merit rejected login: {data['error']}"
                 )
         except (ValueError, KeyError):
-            pass  # non-JSON 200 is acceptable (redirect after login)
+            pass  # a non-JSON 200 is fine, it's the redirect after login
 
         self.cookies = dict(self.session.cookies)
         self._authenticated = True
@@ -130,12 +117,10 @@ class MeritAuth:
         self._email = None
         logger.info("Logged out")
 
-    # ------------------------------------------------------------------
-    # Credential persistence (for headless / scheduled operation)
-    # ------------------------------------------------------------------
+    # --- Saved credentials (for running without the UI) ---
 
     def save_credentials(self, path: Path):
-        """Save current credentials to a JSON file."""
+        """Save the email and base URL to a JSON file. No password."""
         if not self._email:
             raise MeritAuthError("No credentials to save — not logged in")
         path = Path(path)
@@ -148,11 +133,7 @@ class MeritAuth:
 
     @classmethod
     def from_credentials(cls, path: Path, password: str) -> "MeritAuth":
-        """Load credentials from file and login.
-
-        The file stores email + base_url. Password is provided separately
-        (never stored on disk in production).
-        """
+        """Log in using a saved email/base URL. The password is passed in, never stored."""
         path = Path(path)
         if not path.exists():
             raise MeritAuthError(f"Credentials file not found: {path}")

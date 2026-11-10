@@ -1,13 +1,4 @@
-"""Upload tab — Merit login and pending uploads.
-
-Standardized to match the design language of Review and Dashboard:
-- Polished login card (centered, branded)
-- Panels with .panel-header (title + sub + right action)
-- Pending and Recently-uploaded panels share the same row grid so
-  their columns align vertically when scrolling between them
-- Empty states with SVG icons (no emojis)
-- Outer layout uses flex column + gap (avoids the .mb-N tailwind conflict)
-"""
+"""Upload tab: Merit login and pending uploads."""
 
 import asyncio
 import json
@@ -26,9 +17,7 @@ from . import handlers as _handlers
 logger = logging.getLogger(__name__)
 
 
-# =====================================================================
-# SVG icons used in this tab — defined once at module level
-# =====================================================================
+# --- SVG icons ---
 _ICON_LOCK = (
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
     'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" '
@@ -83,21 +72,12 @@ _ICON_EXTERNAL = (
 )
 
 
-# =====================================================================
-# Helpers
-# =====================================================================
+# --- Helpers ---
 def _site_label(state: AppState) -> str:
-    """Resolve the merit site to a human-friendly name. Falls back to
-    the raw site ID, then to em-dash.
+    """Merit site name for the status bar, falling back to the raw site ID, then a dash.
 
-    Resolution order:
-      1. state._merit_site_name_cache[site_id]  — populated by
-         _ensure_site_name() after login (this is the only path that
-         actually surfaces the real Merit name — the project model
-         doesn't carry it)
-      2. project.merit_site_name / site_name / merit_site — defensive,
-         in case some future config exposes the name directly
-      3. project.merit_site_id — raw ID, last-resort fallback
+    The real name only comes from the cache _ensure_site_name fills after login,
+    the project model doesn't carry it.
     """
     proj = getattr(state, "project", None)
     if not proj:
@@ -116,19 +96,11 @@ def _site_label(state: AppState) -> str:
 
 
 async def _ensure_site_name(state: AppState, merit_bar, email: str) -> None:
-    """Fetch the friendly site name from Merit and update the status bar.
+    """Fetch the site name from Merit and update the status bar.
 
-    MeritClient.get_sites() returns [{id, name, account, account_id}, ...].
-    We cache the entire id→name mapping on state so subsequent project
-    switches (to a different site under the same account) resolve
-    instantly without another round trip.
-
-    Silently no-ops if the user is not authenticated, no project is
-    loaded, the cache is already populated for this site, or the
-    Merit call fails (network issue, etc.). In every failure case the
-    status bar continues to show whatever _site_label() resolved to
-    on the initial render — typically the raw site ID — which is the
-    correct fallback behavior.
+    Caches the whole id -> name map on state so switching projects needs no
+    extra call. Does nothing if not logged in, no project, already cached, or
+    the call fails; the bar just keeps showing the raw ID.
     """
     proj = getattr(state, "project", None)
     if not proj or not state.merit_auth:
@@ -145,8 +117,7 @@ async def _ensure_site_name(state: AppState, merit_bar, email: str) -> None:
         client = MeritClient(state.merit_auth)
         loop = asyncio.get_event_loop()
         sites = await loop.run_in_executor(None, client.get_sites)
-        # Build the full lookup at once — cheaper than re-fetching when
-        # the user switches between projects on different sites
+        # grab the whole map, saves a fetch when switching to a project on another site
         new_cache = dict(cache)
         for s in sites or []:
             sid = s.get("id")
@@ -157,28 +128,22 @@ async def _ensure_site_name(state: AppState, merit_bar, email: str) -> None:
 
         resolved = new_cache.get(site_id)
         if resolved:
-            # Re-render the status bar with the friendly name
+            # re-render the status bar with the name
             merit_bar.content = _merit_status_bar(email, resolved)
     except Exception as e:
         logger.debug("Could not resolve Merit site name: %s", e)
 
 
 def _merit_inspection_url(state: AppState, iid: str) -> str:
-    """Best-effort URL builder for a Merit inspection page.
+    """Best-effort Merit inspection page URL.
 
-    Real Merit URLs look like:
-       https://merit.mertonriser.com/inspection-details.html?inspectionid=<uuid>
-
-    Resolution order for the base host:
-      1. state.merit_auth.inspection_url(iid) — full URL if MeritAuth provides it
-      2. state.merit_auth.base_url           — base host attribute, if set
-      3. MERIT_BASE_URL environment variable — base host
-      4. https://merit.mertonriser.com       — sensible default
+    Uses merit_auth.inspection_url(iid) if it exists, otherwise a base host from
+    merit_auth.base_url, MERIT_BASE_URL, or https://merit.mertonriser.com.
     """
     if not iid:
         return ""
     auth = getattr(state, "merit_auth", None)
-    # 1. full-URL helper on auth
+    # full URL from auth if it can build one
     if auth and hasattr(auth, "inspection_url"):
         try:
             url = auth.inspection_url(iid)
@@ -186,7 +151,7 @@ def _merit_inspection_url(state: AppState, iid: str) -> str:
                 return url
         except Exception:
             pass
-    # 2-4. base host with three fallbacks
+    # otherwise base host + inspection id
     base = (
         (getattr(auth, "base_url", None) if auth else None)
         or os.environ.get("MERIT_BASE_URL", "").strip()
@@ -196,9 +161,7 @@ def _merit_inspection_url(state: AppState, iid: str) -> str:
 
 
 def _view_link(url: str) -> str:
-    """Render a small 'View' pill that opens an external Merit page.
-    Returns an empty string when no URL is available so the action cell
-    just stays clean instead of showing a dead link."""
+    """Small 'View' pill linking to a Merit page, or "" when there's no URL."""
     if not url:
         return ''
     return (
@@ -209,12 +172,8 @@ def _view_link(url: str) -> str:
 
 
 def _read_marker(state: AppState, short: str) -> dict:
-    """Read MERIT_{short}.json marker for an already-uploaded joint.
-    Returns {} if missing or unreadable, so callers can use .get().
-
-    Checks both the new technical/ subfolder location and the legacy
-    joint-root location, so pre-2026-05 uploads are still recognized.
-    """
+    """Read the MERIT_{short}.json marker for an uploaded joint, {} if missing or bad.
+    Checks technical/ and the joint root, where older uploads put it."""
     proj = getattr(state, "project", None)
     if not proj:
         return {}
@@ -232,17 +191,13 @@ def _read_marker(state: AppState, short: str) -> dict:
 def build_upload(state: AppState):
     """Build the upload tab. Returns refresh function."""
 
-    # =================================================================
-    # Outer shell: flex column with gap (no margin classes — sidesteps
-    # the .mb-N Tailwind name collision)
-    # =================================================================
+    # outer shell: flex column with gap, no margin classes since .mb-N
+    # clashes with Tailwind
     upload_shell = ui.element("div").classes("upload-shell")
 
     with upload_shell:
 
-        # =============================================================
-        # DISCONNECTED VIEW — polished centered login card
-        # =============================================================
+        # --- Disconnected: login card ---
         disconnected_view = ui.element("div").classes("merit-login-wrap")
         with disconnected_view:
             with ui.element("div").classes("merit-login-card"):
@@ -257,7 +212,6 @@ def build_upload(state: AppState):
                     )
 
                 with ui.element("div").classes("merit-login-body"):
-                    # Email
                     with ui.element("div").classes("merit-field"):
                         ui.html('<label>Email</label>')
                         with ui.element("div").classes("merit-field-input"):
@@ -265,7 +219,6 @@ def build_upload(state: AppState):
                             merit_email = ui.input(
                                 value=os.environ.get("MERIT_EMAIL", "")
                             ).props("borderless dense").classes("input")
-                    # Password
                     with ui.element("div").classes("merit-field"):
                         ui.html('<label>Password</label>')
                         with ui.element("div").classes("merit-field-input"):
@@ -283,9 +236,7 @@ def build_upload(state: AppState):
                         ui.html("Sign in")
                     login_status = ui.html('')
 
-        # =============================================================
-        # CONNECTED VIEW — Merit banner, pending panel, recent panel
-        # =============================================================
+        # --- Connected: Merit banner, pending panel, recent panel ---
         connected_view = ui.element("div").classes("hidden upload-connected")
         with connected_view:
             # Merit status banner
@@ -310,7 +261,7 @@ def build_upload(state: AppState):
                         with btn_clear:
                             ui.html("Clear")
 
-                # Sticky table header — same grid as rows
+                # sticky header, same grid as the rows
                 ui.html(
                     '<div class="upload-header-row">'
                     '<div></div>'
@@ -344,9 +295,7 @@ def build_upload(state: AppState):
     pending_check_items: list = []
     row_refs: dict = {}
 
-    # =================================================================
-    # Refresh
-    # =================================================================
+    # --- Refresh ---
     def refresh():
         if state.merit_auth:
             disconnected_view.classes(add="hidden")
@@ -360,11 +309,8 @@ def build_upload(state: AppState):
             or os.environ.get("MERIT_EMAIL", "")
         site_label = _site_label(state)
         merit_bar.content = _merit_status_bar(email, site_label)
-        # If we're still showing the raw site ID, fetch the friendly name
-        # from Merit asynchronously and re-render the bar in place. We
-        # don't block the rest of refresh() on this — pending uploads
-        # render immediately with the ID, then the bar upgrades a moment
-        # later when get_sites() returns.
+        # still showing the raw site ID: fetch the name in the background and update
+        # the bar when it arrives, the rest of refresh doesn't wait for it
         if state.project and site_label == getattr(
             state.project, "merit_site_id", None
         ):
@@ -396,14 +342,8 @@ def build_upload(state: AppState):
         from ....output_paths import spreadsheets_dir, joint_dir as _joint_dir
         from ...state.status_view import ready_to_upload
 
-        # A joint is uploadable per the ONE shared definition —
-        # ready_to_upload(detail): all four photo types + all three
-        # sheets (BOX/PIN/MAIN_TUBE) + not uploaded. This is the same
-        # predicate the dashboard count and the rail use, read from the
-        # warmed cache, so the list, every count derived from it (header
-        # sub-count, queued count, tab badge), and the dashboard can't
-        # disagree. Iterates the project's joints — the same set the
-        # dashboard shows.
+        # uploadable = ready_to_upload(detail) from the warmed cache, the same check
+        # the dashboard and rail use, so the list and every count agree
         pending = [
             s for s in sorted(state.project.joint_dict.keys())
             if ready_to_upload(state.detail_of(s))
@@ -442,10 +382,8 @@ def build_upload(state: AppState):
                         '<span class="pill s-not_started">'
                         '<span class="dot"></span>Queued</span>'
                     )
-                    # Action cell starts EMPTY for queued rows — the bulk
-                    # action bar handles the upload, so a per-row action
-                    # would be misleading. The cell fills in once the row
-                    # finishes uploading (View link).
+                    # action cell starts empty for queued rows since the bulk bar does the
+                    # upload, it gets the View link once the row is done
                     action_el = ui.html(
                         '<div class="right-action"></div>'
                     )
@@ -484,7 +422,7 @@ def build_upload(state: AppState):
         if hasattr(state, "set_tab_count"):
             state.set_tab_count("upload", len(pending))
 
-    # ---- Build ctx for the handlers module to receive shared refs ----
+    # ---- ctx for the handlers ----
     ctx = {
         "state": state,
         "merit_email": merit_email,
@@ -492,7 +430,7 @@ def build_upload(state: AppState):
         "login_status": login_status,
         "pending_check_items": pending_check_items,
         "row_refs": row_refs,
-        # set after refresh is defined below — handlers use ctx["refresh"]()
+        # set once refresh is defined below, handlers call ctx["refresh"]()
         "refresh": None,
         "set_error": _set_error,
         "read_marker": _read_marker,
@@ -502,9 +440,7 @@ def build_upload(state: AppState):
     ctx["refresh"] = refresh
 
     # ---- Login ----
-    # Pass the (sync) handler DIRECTLY — no asyncio.create_task wrapper.
-    # Wrapping detaches it from the click event's slot stack, breaking
-    # `ui.notify`.
+    # pass the sync handler directly, wrapping it in create_task breaks ui.notify
     login_btn.on("click", lambda: _handlers.do_login(ctx))
 
     # ---- Selection helpers ----
@@ -518,13 +454,9 @@ def build_upload(state: AppState):
         lambda: [setattr(cb, 'value', False) for _, cb in pending_check_items]
     )
 
-    # ---- Upload run (delegated to handlers.do_upload) ----
-    # Async handler passed DIRECTLY (no asyncio.create_task wrapper).
-    # We wrap `do_upload(ctx)` in a small async closure so the .on()
-    # handler is itself a coroutine FUNCTION (which NiceGUI awaits
-    # within the click event's slot context). A plain
-    # `lambda: do_upload(ctx)` would return a coroutine object from a
-    # sync function and miss NiceGUI's coroutine-function detection.
+    # ---- Upload run (handlers.do_upload) ----
+    # has to be an async def: NiceGUI only awaits coroutine functions in the
+    # click's slot context, a lambda returning a coroutine gets missed
     async def _on_upload_click():
         await _handlers.do_upload(ctx)
     btn_upload.on("click", _on_upload_click)
@@ -532,12 +464,9 @@ def build_upload(state: AppState):
     return refresh
 
 
-# =====================================================================
-# HTML helpers
-# =====================================================================
+# --- HTML helpers ---
 def _merit_status_bar(email, site_label) -> str:
-    """Banner shown at the top of the connected view. site_label is the
-    resolved site name (or fallback)."""
+    """Banner at the top of the connected view."""
     if not email:
         return ''
     return (
@@ -575,15 +504,8 @@ def _set_error(pill, action, row, msg):
 
 
 def _recent_uploads_html(state: AppState) -> str:
-    """Render the 'Recently uploaded' panel using the SAME grid as the
-    pending panel so columns align vertically.
-
-    Layout (6 columns, matches .upload-row):
-       [empty] | Joint | Serial | Inspection ID | Uploaded | View link
-
-    Shows ALL uploaded markers (no cap) — the page itself scrolls if
-    the list grows long. Sorted newest-first by marker mtime.
-    """
+    """'Recently uploaded' panel. Same grid as the pending panel so columns line up,
+    shows every uploaded marker newest first."""
     if not state.project:
         return ''
     markers = []
@@ -600,7 +522,7 @@ def _recent_uploads_html(state: AppState) -> str:
                 except Exception:
                     pass
     markers.sort(key=lambda x: -x[1])
-    # No cap — show every uploaded joint we have a marker for
+    # no cap, the page scrolls
 
     if not markers:
         return ''

@@ -1,45 +1,16 @@
-"""Fullscreen image viewer for the Review tab.
-
-A maximized, persistent NiceGUI dialog with a top toolbar (title +
-zoom controls + close) and a scrollable canvas that displays the
-currently-selected joint's photo at the chosen zoom level.
-
-Zoom is discrete: ``-1`` means "fit to viewport"; positive values are
-zoom factors picked from ``_ZOOM_STEPS``. The zoom step buttons advance
-to the next/previous level rather than smoothly scaling, which keeps
-the layout snappy and avoids janky in-between renders.
-
-Public surface:
-
-* :func:`build_fullscreen_dialog` — create the dialog elements and
-  store them on ``ctx``. Call once during view layout build.
-* :func:`wire` — attach event handlers (zoom buttons, close, the
-  ``fs_open`` JS bridge). Returns the ``fs_open()`` callable so other
-  panels can trigger it without going through the JS bridge if needed.
-"""
+"""Fullscreen photo viewer on the Review tab, with fixed zoom steps (-1 means fit)."""
 
 from nicegui import ui
 
 from ...services.photo_io import pil_to_src
 
 
-# Discrete zoom levels: -1 = "fit". Numbers are zoom factor.
+# Zoom factors. -1 (fit) isn't in here.
 _ZOOM_STEPS = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0]
 
 
 def build_fullscreen_dialog(ctx: dict) -> None:
-    """Create the fullscreen dialog elements and store them on ``ctx``.
-
-    Populates ``ctx`` with:
-
-    * ``fs_state``       — dict ``{"zoom": float, "src": str, "title": str}``
-    * ``fs_dialog``      — the ui.dialog
-    * ``fs_image_html``  — image slot
-    * ``fs_zoom_label``  — current zoom percent / "Fit"
-    * ``fs_title_html``  — toolbar title
-    * ``fs_btn_zoom_in`` / ``fs_btn_zoom_out`` / ``fs_btn_fit``
-      / ``fs_btn_100`` / ``fs_btn_close``
-    """
+    """Build the fullscreen dialog and put its elements on `ctx`. Call once."""
     ctx["fs_state"] = {"zoom": 1.0, "src": "", "title": ""}
 
     with ui.dialog().props("maximized persistent") as fs_dialog:
@@ -95,8 +66,7 @@ def build_fullscreen_dialog(ctx: dict) -> None:
 
     ctx["fs_dialog"] = fs_dialog
 
-    # JS bridge: window.__fs_open() is called from photo_mock onclick + the
-    # Expand button. Server-side handler is attached in :func:`wire`.
+    # window.__fs_open() is called when the photo is clicked. The handler is set up in wire().
     ui.add_body_html(
         '<script>'
         'window.__fs_open = function(){'
@@ -107,12 +77,7 @@ def build_fullscreen_dialog(ctx: dict) -> None:
 
 
 def wire(state, ctx: dict):
-    """Attach zoom / close / open handlers and the ``fs_open`` JS bridge.
-
-    Returns the ``fs_open()`` callable so other panels (e.g. the
-    photo panel's expand button) can wire it directly. The ``selected``
-    and ``photo_idx`` state dicts must already be on ``ctx``.
-    """
+    """Hook up the zoom, close and open handlers. Returns `fs_open` for the expand button."""
 
     def render():
         z = ctx["fs_state"]["zoom"]

@@ -2,31 +2,7 @@
 
 
 
-"""Single-photo mode HTML builders for the Single tab.
-
-These are pure HTML builders (no state, no events) used by the
-single-photo workflow: drop one photo, Extract, edit findings if
-needed, Generate one sheet, preview / download.
-
-Functions:
-
-* :func:`mode_segment_html`     — segmented control for switching
-                                  between single and joint modes
-                                  (shared between modes; lives here
-                                  for proximity to the rest of single
-                                  mode's UI bits)
-* :func:`empty_photo_with_icon_html`  — empty-state photo mock with icon + message
-* :func:`initial_findings_html` — placeholder before any photo loaded
-* :func:`loading_findings_html` — spinner while extraction runs
-* :func:`building_sheet_html`   — spinner while generate runs
-* :func:`build_photo_info`      — info-pill bar (file / type / joint / RFID)
-* :func:`build_warnings`        — warning strip from extraction.warnings
-                                  + per-finding warnings
-* :func:`build_warnings_strip`  — same shape but takes a ready list
-* :func:`build_single_sheet_panel` — sheet card + grid preview after
-                                     Generate succeeds
-* :func:`build_sheet_error`     — sheet card in failed state
-"""
+"""Single-photo mode HTML builders for the Single tab. Plain HTML, no state or events."""
 
 from pathlib import Path
 
@@ -59,12 +35,8 @@ def mode_segment_html(active: str) -> str:
 
 
 def empty_photo_with_icon_html(message: str) -> str:
-    """Photo mock placeholder with an icon + custom message.
-
-    Distinct from ``widgets.photo_frame.empty_photo_html``: this
-    version adds the photo icon and HTML-escapes the message, used in
-    the Single tab where messages can come from user input.
-    """
+    """Empty photo placeholder with an icon and a message.
+    The message gets escaped since it can come from user input."""
     safe = message.replace("<", "&lt;")
     return (
         '<div class="photo-mock">'
@@ -113,11 +85,7 @@ def building_sheet_html() -> str:
 
 
 def build_photo_info(ex, filename: str) -> str:
-    """Info-pill bar above the photo viewer.
-
-    Renders File + Type + Joint + RFID pills using the extraction
-    object (or '—' placeholders when it's not yet available).
-    """
+    """Info pills above the photo (File / Type / Joint / RFID), dashes until extracted."""
     rfid_html = ''
     if ex:
         if ex.rfid_present is True:
@@ -154,11 +122,8 @@ def build_photo_info(ex, filename: str) -> str:
 
 
 def build_warnings(ex, spec=None) -> str:
-    """Build the warning strip from an extraction's warnings + per-finding
-    warnings (component-prefixed). Returns empty string if nothing to show.
-
-    ``spec`` selects per-model component vocabulary. Defaults to HMF.
-    """
+    """Warning strip from the extraction's warnings plus per-finding ones, "" if none.
+    `spec` picks the component names, HMF by default."""
     if not ex:
         return ''
     if spec is None:
@@ -175,7 +140,7 @@ def build_warnings(ex, spec=None) -> str:
 
 
 def build_warnings_strip(warns: list) -> str:
-    """Same shape as :func:`build_warnings` but takes a ready list."""
+    """Same as build_warnings but takes a ready list."""
     if not warns:
         return ''
     items = "".join(

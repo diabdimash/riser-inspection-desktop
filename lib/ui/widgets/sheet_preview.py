@@ -1,22 +1,8 @@
-"""Sheet preview panel widget.
+"""Sheet preview panel: a tab per generated sheet and its Excel grid.
 
-Renders a panel with:
-
-* A tab strip listing every generated xlsx file for the joint
-  (BOX / PIN / MAIN_TUBE).
-* The Excel grid for the currently active tab (delegated to
-  :mod:`widgets.xlsx_grid`).
-* A "Uploaded · read-only" badge in the header when the joint has
-  been pushed to Merit (so the user can't accidentally regenerate
-  files that are already live).
-* A staleness hint when the user has edited findings since the
-  sheets were generated — the Regenerate button gets an accent dot
-  and the sub-text explains the situation.
-
-Tab clicks emit ``window.__sheet_tab(name)`` — the view registers a
-``ui.on("sheet_tab_change", …)`` handler that updates state and re-renders.
-
-Pure function — no NiceGUI imports.
+Shows a read-only badge once the joint is uploaded, and a hint when the
+findings changed after the sheets were made. Tab clicks call
+window.__sheet_tab(name).
 """
 
 from ..state import AppState
@@ -25,15 +11,9 @@ from .xlsx_grid import xlsx_grid_html
 
 
 def is_findings_stale(state: AppState, short: str) -> bool:
-    """Return True if EXTRACT_<short>.json is newer than any of the
-    generated sheets (i.e. user edited findings after the last
-    generate, so the sheets no longer reflect the saved findings).
+    """True if the findings were saved after the sheets were generated.
 
-    Returns False when no extraction file exists, no sheets exist,
-    or the extraction is older than every sheet on disk. Comparison
-    uses filesystem mtimes — saving edits via ``save_extraction``
-    bumps EXTRACT's mtime, generating sheets bumps the xlsx mtimes,
-    so the comparison aligns with user intent.
+    Compares the mtime of EXTRACT_<short>.json with the sheet files.
     """
     if not state.project:
         return False
@@ -51,7 +31,7 @@ def is_findings_stale(state: AppState, short: str) -> bool:
     new_dir = spreadsheets_dir(state.project.output_dir, short)
     legacy_dir = joint_dir(state.project.output_dir, short)
     for tag in ("BOX", "PIN", "MAIN_TUBE"):
-        # Check new layout first, then legacy
+        # new layout first, then legacy
         for parent in (new_dir, legacy_dir):
             f = parent / f"{tag}_{short}.xlsx"
             if f.exists():
@@ -59,43 +39,33 @@ def is_findings_stale(state: AppState, short: str) -> bool:
                     sheet_mtimes.append(f.stat().st_mtime)
                 except Exception:
                     pass
-                break  # found this tag, don't double-count
+                break  # don't count a tag twice
     if not sheet_mtimes:
         return False
-    # Stale if EXTRACT is even slightly newer than the OLDEST sheet —
-    # any edit after a generate run bumps EXTRACT past every sheet
-    # written before that edit. Allow a small slack (250ms) to absorb
-    # filesystem rounding on Windows / network drives.
+    # 250ms slack for mtime rounding on Windows and network drives
     return extract_mtime > min(sheet_mtimes) + 0.25
 
 
 def sheet_preview_html(state: AppState, short: str,
                        active_tab: str = "",
                        is_uploaded: bool = False) -> str:
-    """Render the sheet preview panel for joint ``short``.
+    """Sheet preview panel for joint `short`.
 
-    :param state:       AppState (used for ``project.output_dir``).
-    :param short:       joint short number.
-    :param active_tab:  one of ``"BOX"``, ``"PIN"``, ``"MAIN_TUBE"``;
-                        falls back to the first available tab when
-                        empty or unknown.
-    :param is_uploaded: when True, header shows a lock badge instead
-                        of a Regenerate button — uploaded sheets are
-                        Merit artefacts and must not be overwritten.
-
-    Returns ``""``-or-error placeholder HTML when no sheets exist yet.
+    `active_tab` is BOX, PIN or MAIN_TUBE, otherwise the first sheet found.
+    Uploaded joints get a lock badge instead of Regenerate, so nobody
+    overwrites what's already in Merit.
     """
     from ...output_paths import spreadsheets_dir, joint_dir
 
     def _xlsx_path(tag: str):
-        """Locate a sheet file: try new layout (spreadsheets/) then legacy."""
+        """Find a sheet in spreadsheets/, then the old location."""
         new_p = spreadsheets_dir(state.project.output_dir, short) / f"{tag}_{short}.xlsx"
         if new_p.exists():
             return new_p
         legacy_p = joint_dir(state.project.output_dir, short) / f"{tag}_{short}.xlsx"
         if legacy_p.exists():
             return legacy_p
-        return new_p  # default, .exists() will be False
+        return new_p  # doesn't exist
 
     sheets = [s for s in ("BOX", "PIN", "MAIN_TUBE")
               if _xlsx_path(s).exists()]
@@ -112,7 +82,7 @@ def sheet_preview_html(state: AppState, short: str,
     if active_tab not in sheets:
         active_tab = sheets[0]
 
-    # Tab strip — each tab emits sheet_tab_change with the sheet name
+    # tab strip
     tabs = []
     for s in sheets:
         cls = "sheet-tab active" if s == active_tab else "sheet-tab"
@@ -124,13 +94,7 @@ def sheet_preview_html(state: AppState, short: str,
             f'</button>'
         )
 
-    # Right-side header content depends on uploaded + staleness state:
-    #   - uploaded: small "Uploaded · read-only" lock badge, no button
-    #   - not uploaded, sheets fresh: Regenerate button + neutral
-    #     "Generated · N files" sub-label
-    #   - not uploaded, findings edited since last generate: Regenerate
-    #     button gets an accent dot + "Findings edited · click Regenerate"
-    #     sub-label so the user knows the sheets are out of date.
+    # uploaded: lock badge. Otherwise Regenerate, with a dot if out of date.
     if is_uploaded:
         sub_label = (
             f'<span class="sub">Generated · {len(sheets)} file'

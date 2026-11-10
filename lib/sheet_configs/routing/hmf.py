@@ -1,19 +1,6 @@
-"""Routing matrices for HMF riser inspection sheets.
+"""HMF routing matrices, from HMF_Matrices.docx (April 2026).
 
-Updated to match HMF_Matrices.docx (April 2026 revision):
-  Matrix 1:   Box End line components (H1, H2, C, K, B)
-  Matrix 2:   Box End Main Tube (MT)
-  Matrix 2.1: Box End Lifting Tool Profile (LP)
-  Matrix 3:   Pin End line components (H1, H2, C, K, B)
-  Matrix 4:   Pin End Main Tube (MT)
-  Matrix 4.1: Pin End Lifting Tool Profile (LP)
-
-Sentinels:
-    ALL = fill every sub-field the component has at the given zones
-    NA  = combination is not valid; clause is dropped with a warning
-
-This module is HMF-only. The FT-H matrices live in fth.py as a
-deliberately separate copy — changes here MUST NOT affect FT-H.
+HMF only, FT-H has its own copy in fth.py.
 """
 
 ALL = "__ALL__"

@@ -1,18 +1,4 @@
-"""Reports tab — daily Excel reports, condition alerts with photo viewer,
-activity feed.
-
-Layout composition: KPI strip → daily report action bar → alerts panel
-+ activity panel side-by-side → previous reports list.
-
-Each panel's HTML lives in its own sibling module
-(``kpi_strip.py``, ``alerts_panel.py``, ``activity_panel.py``,
-``reports_list.py``); refresh / generate / open-photo / open-report
-event handlers live in ``handlers.py``.
-
-This file just builds the visible layout, populates a ``ctx`` dict
-with the four ``ui.html`` slots and the photo dialog state, and
-delegates everything else to ``handlers.wire``.
-"""
+"""Reports tab layout. Panel HTML is in the sibling modules, events in handlers.wire."""
 
 import logging
 
@@ -30,24 +16,20 @@ def build_reports(state: AppState):
 
     ctx: dict = {}
 
-    # Module-scoped photo dialog state — shared with the alerts panel
-    # click handler so it can open the source photo for any finding.
+    # shared with the alerts panel click handler so it can open any finding's photo
     photo_dialog_state = {"dialog": None, "image_html": None,
                           "title_html": None, "meta_html": None}
     ctx["photo_dialog_state"] = photo_dialog_state
 
-    # ------------- Outer shell -------------
+    # --- Outer shell ---
     with ui.element("div").classes("reports-shell"):
 
-        # ===== KPI strip =====
+        # --- KPI strip ---
         ctx["kpi_html"] = ui.html('')
 
-        # ===== Daily report — single-line action bar =====
-        # Title and sub go in SEPARATE ui.html() calls so each gets its
-        # own NiceGUI wrapper. If we put them in one call, both end up
-        # inside a single <div class="nicegui-html"> and the block-level
-        # h3 forces the span below it. With separate wrappers, each is
-        # its own flex item and they sit side by side.
+        # --- Daily report action bar ---
+        # title and sub need separate ui.html calls, in one wrapper the h3 is
+        # block level and pushes the span onto its own line
         with ui.element("div").classes("panel daily-report-line"):
             ui.html('<h3>Daily report</h3>').classes("dr-title-wrap")
             ui.html(
@@ -59,17 +41,15 @@ def build_reports(state: AppState):
                 ui.html(ICON_GENERATE)
                 ui.html('<span>Generate Excel report</span>')
 
-        # ===== Alerts + activity side-by-side =====
+        # --- Alerts + activity side by side ---
         with ui.element("div").classes("alerts-activity-row"):
             ctx["alerts_html"] = ui.html('')
             ctx["activity_html"] = ui.html('')
 
-        # ===== Previous reports (full width) =====
+        # --- Previous reports ---
         ctx["reports_list_html"] = ui.html('')
 
-    # =================================================================
-    # Photo viewer dialog — built once, populated per click
-    # =================================================================
+    # --- Photo viewer dialog, built once and filled per click ---
     with ui.dialog().classes("alert-photo-dialog") as photo_dialog, \
             ui.element("div").classes("alert-photo-shell"):
         with ui.element("div").classes("alert-photo-toolbar"):
@@ -101,9 +81,7 @@ def build_reports(state: AppState):
     photo_dialog_state["title_html"] = photo_title
     photo_dialog_state["meta_html"] = photo_meta
 
-    # =================================================================
-    # JS bridge for "open photo for alert" + "open report file"
-    # =================================================================
+    # --- JS bridge for opening an alert photo or a report file ---
     ui.add_body_html(
         '<script>'
         'window.__open_alert_photo = function(joint, fname){'
@@ -118,5 +96,5 @@ def build_reports(state: AppState):
         '</script>'
     )
 
-    # All event wiring + refresh logic lives in handlers.wire.
+    # event wiring and refresh live in handlers.wire
     return _handlers.wire(state, ctx)

@@ -1,16 +1,5 @@
-"""Tests for ``lib.riser_model`` — the single entry point to a riser model.
-
-Three groups, each earning its place:
-
-1. **Normalisation / unknown handling** — one normaliser, loud failures.
-2. **Equivalence** — the object returns exactly what the old three
-   registries returned, which is what proves this refactor changed no
-   behaviour.
-3. **Completeness** — a deliberately-broken model fails to construct, and
-   every registered model is checked for all its parts. This pair is the
-   safety property the module exists for: a half-registered MR6 cannot
-   silently produce wrong-shaped output.
-"""
+"""Tests for lib.riser_model: name handling, matching the registries, and
+refusing a model that's only partly registered."""
 
 import pytest
 
@@ -30,9 +19,7 @@ from lib.riser_model import (
 from lib.sheet_configs import routing
 
 
-# ---------------------------------------------------------------------------
-# 1. Normalisation and unknown-model handling
-# ---------------------------------------------------------------------------
+# Names and unknown models
 
 @pytest.mark.parametrize("variant", ["FTH", "fth", "FT-H", "ft-h", " FT-H ", "Ft-H"])
 def test_name_variants_resolve_to_the_same_model(variant):
@@ -51,7 +38,7 @@ def test_unknown_model_raises_and_lists_known_models():
         get_riser_model("MR6")
     message = str(exc.value)
     assert "MR6" in message
-    # The error tells you what IS available rather than just what isn't.
+    # the error lists what is available
     assert "HMF" in message and "FTH" in message
 
 
@@ -67,12 +54,7 @@ def test_available_riser_models_lists_registered_models():
 
 
 def test_all_registries_share_one_normaliser():
-    """The registries must not carry independent copies of the rule.
-
-    Four private copies is how the registries could drift into
-    disagreeing about which model a name refers to. They now all import
-    the single implementation in ``lib.model_names``.
-    """
+    """All registries use lib.model_names, so they can't disagree about a name."""
     from lib.model_names import normalize_model_name
 
     assert models_pkg._normalize_model_name is normalize_model_name
@@ -80,10 +62,7 @@ def test_all_registries_share_one_normaliser():
     assert normalize_name is normalize_model_name
 
 
-# ---------------------------------------------------------------------------
-# 2. Equivalence with the registries this module fronts.
-#    If any of these fail, the refactor changed behaviour.
-# ---------------------------------------------------------------------------
+# Same answers as the registries underneath
 
 @pytest.mark.parametrize("name", available_riser_models())
 def test_spec_matches_get_spec(name):
@@ -99,12 +78,7 @@ def test_config_matches_get_config(name, side):
 
 @pytest.mark.parametrize("name", available_riser_models())
 def test_route_matches_the_underlying_matrix(name):
-    """``route`` must return exactly what the model's own matrix holds.
-
-    Compared against the raw matrices rather than the old
-    ``routing.lookup`` helper, so this stays a genuine equivalence check
-    now that the helper is gone: the matrices are the ground truth.
-    """
+    """route returns exactly what the model's own matrix holds."""
     rm = get_riser_model(name)
     mod = routing._MODULES[name]
     cases = [
@@ -139,12 +113,12 @@ def test_route_ss_is_pin_only_and_matches_the_matrix(name):
     ss_matrix = getattr(mod, "ROUTING_PIN_SS", None)
 
     for damage, location in [("Pit", "SG"), ("MD", "DP"), ("Nope", None)]:
-        # Box side never has an SS section, on any model.
+        # no model has SS on the Box side
         assert rm.route_ss("Box", damage, location) is None
         expected = None if ss_matrix is None else ss_matrix.get((damage, location))
         assert rm.route_ss("Pin", damage, location) == expected
 
-    # Only FT-H defines the SS matrix today.
+    # only FT-H has an SS matrix
     assert (ss_matrix is not None) == (name == "FTH")
 
 
@@ -153,20 +127,13 @@ def test_unknown_side_raises():
         get_riser_model("HMF").config("Sideways")
 
 
-# ---------------------------------------------------------------------------
-# 3. Completeness — the safety property.
-# ---------------------------------------------------------------------------
+# Every model has all its parts
 
 def test_incomplete_model_fails_to_construct_naming_what_is_missing(monkeypatch):
-    """A model registered in models/ but missing its Pin config must fail.
-
-    This is the half-registered case that motivated the module. Registering
-    a fake model in only some registries mimics forgetting a step when
-    adding MR6.
-    """
+    """A model missing its Pin config fails, like forgetting a step when adding MR6."""
     fake = "MR6"
 
-    # Present in the spec registry and routing, absent from sheet_configs.
+    # in specs and routing, not in sheet_configs
     monkeypatch.setitem(models_pkg._SPECS, fake, models_pkg.get_spec("HMF"))
     monkeypatch.setitem(routing._MODULES, fake, routing._MODULES["HMF"])
 
@@ -175,7 +142,7 @@ def test_incomplete_model_fails_to_construct_naming_what_is_missing(monkeypatch)
 
     message = str(exc.value)
     assert fake in message
-    # Names every missing part, not just the first.
+    # lists every missing part
     for side in SIDES:
         assert f"{side} sheet config" in message
 
@@ -187,7 +154,7 @@ def test_missing_routing_matrix_is_reported(monkeypatch):
     class PartialRouting:
         pass
 
-    # Copy every required matrix except one.
+    # all required matrices but one
     hmf_routing = routing._MODULES["HMF"]
     for matrix_name in REQUIRED_ROUTING_MATRICES[:-1]:
         setattr(PartialRouting, matrix_name, getattr(hmf_routing, matrix_name))
@@ -209,11 +176,7 @@ def test_missing_routing_matrix_is_reported(monkeypatch):
 
 @pytest.mark.parametrize("name", available_riser_models())
 def test_every_registered_model_is_complete(name):
-    """The standing guard: every registered model has all its parts.
-
-    Parameterised over the live registry, so a newly added model (MR6) is
-    covered automatically the day it is registered.
-    """
+    """Every registered model has all its parts. New models get checked automatically."""
     rm = get_riser_model(name)
     assert isinstance(rm, RiserModel)
     assert rm.spec is not None

@@ -1,26 +1,14 @@
 
 
 
-"""SVG icon constants — single source of truth for every icon in the UI.
+"""All the app's SVG icons, as inline strings for ui.html.
 
-Each constant is an inline ``<svg>...</svg>`` string ready to be embedded
-in HTML. We keep them as Python strings (not real assets) because:
-
-1. The UI is rendered as raw HTML through NiceGUI's ``ui.html`` — there
-   is no asset pipeline to load files from.
-2. Inlining lets us tweak ``stroke-width`` / size / color per usage site
-   by passing different attrs in the surrounding markup.
-3. Keeping them in one module means we never accidentally drift between
-   tabs (we used to have three slightly-different ``_ICON_FILE`` icons).
-
-Naming: ``ICON_<NOUN>`` for the small flow icons, ``ICON_<NOUN>_<SIZE>``
-when the same shape ships in multiple sizes for different placements.
+ICON_<NOUN> for small icons, ICON_<NOUN>_<SIZE> when one shape comes in
+several sizes.
 """
 
 
-# ---------------------------------------------------------------------
-# Photo / file metadata pills
-# ---------------------------------------------------------------------
+# Photo / file info pills
 ICON_FILE = (
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
     'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" '
@@ -61,9 +49,7 @@ ICON_CAMERA = (
 )
 
 
-# ---------------------------------------------------------------------
-# Status / state indicators
-# ---------------------------------------------------------------------
+# Status indicators
 ICON_OK = (
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
     'stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" '
@@ -123,9 +109,7 @@ ICON_ERROR = (
 )
 
 
-# ---------------------------------------------------------------------
-# Empty-state placeholders (large, muted)
-# ---------------------------------------------------------------------
+# Empty states (large, muted)
 ICON_PHOTO_EMPTY = (
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
     'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" '
@@ -150,9 +134,7 @@ ICON_FILE_EMPTY = (
 )
 
 
-# ---------------------------------------------------------------------
-# Findings panel — clipboard icon used in the panel-header
-# ---------------------------------------------------------------------
+# Findings panel header
 ICON_FINDINGS = (
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
     'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" '
@@ -164,9 +146,7 @@ ICON_FINDINGS = (
 )
 
 
-# ---------------------------------------------------------------------
-# Action buttons (small inline)
-# ---------------------------------------------------------------------
+# Small action buttons
 ICON_FOLDER = (
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
     'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" '

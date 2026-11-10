@@ -13,13 +13,8 @@
 
 """Recent activity panel for the Reports tab.
 
-Builds a feed of the project's last few significant events (extract /
-generate / upload / report) inferred from filesystem mtimes. Up to 10
-events shown, newest first.
-
-Data discovery is filesystem-based (not state-based) so the feed
-stays accurate after a fresh app start with no joints loaded into
-memory yet — any project's history is readable from disk.
+Shows the last 10 events (extract / generate / upload / report) from file
+mtimes, so it works right after app start before any joints are loaded.
 """
 
 import json
@@ -79,10 +74,8 @@ def activity_panel(state: AppState) -> str:
                     elif max_c == 4:
                         extra = (' · <span style="color:var(--warn-2);'
                                  'font-weight:500;">cond 4 detected</span>')
-                    # "by DA" tag — small muted suffix after the cond
-                    # annotation. Multiple inspectors join with commas.
-                    # Suppressed entirely on legacy joints without
-                    # signatures so the activity feed stays uncluttered.
+                    # small "by DA" suffix after the cond note, several inspectors get
+                    # comma-joined. Skipped for old joints with no signatures.
                     if sigs:
                         extra += (
                             f' · <span class="text-muted">by '

@@ -1,20 +1,11 @@
-"""Cell coordinates for the HMF MAIN TUBE inspection sheet.
+"""Cell coordinates for the HMF MAIN TUBE sheet (Rev 06), filled from the RH photos.
 
-This is the third inspection sheet per joint, filled from the RH photos
-(RH BOX and RH PIN). It covers:
-    RH  - Riser Hardware (Riser Clamps and Clamp Hardware)
-    BM  - Buoyancy Module
-    EC  - External Coating (Entire Joint Condition)
-
-The RH row on this sheet receives the worst condition across both sides.
-BM and EC are whole-joint items.
-
-Coordinates verified against Annual_Main_Tube_Flanged_Riser_Inspection_Sheet_-_Rev_06.xlsx.
+RH gets the worst condition of both sides; BM and EC cover the whole joint.
 """
 
 CONFIG = {
     "model":         "HMF",
-    "side":          "MainTube",   # not Pin or Box; this is the third sheet
+    "side":          "MainTube",
     "template_file": "HMF_MAIN.xlsx",
     "sheet_name":    "MAIN TUBE",
 

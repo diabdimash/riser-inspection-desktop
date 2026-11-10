@@ -1,11 +1,6 @@
-"""Previous reports list for the Reports tab.
+"""Previous reports list for the Reports tab, grouped by day.
 
-Groups generated report files by date (Today / Yesterday / explicit
-date) and renders a row per file with size + open button. The Open
-button calls the ``window.__open_report`` JS bridge to trigger a
-download via the server (see ``handlers.py``).
-
-Empty state shows a friendly "No reports yet" placeholder.
+Open downloads through the window.__open_report bridge (see handlers.py).
 """
 
 from collections import defaultdict
@@ -16,12 +11,7 @@ from ...theme.icons import ICON_FILE_EMPTY
 
 
 def reports_list_panel(report_files: list) -> str:
-    """Render the panel.
-
-    ``report_files`` is a list of ``Path`` objects (already filtered
-    to ``daily*`` files with .xlsx/.md extensions, newest first).
-    Empty list → "no reports yet" placeholder.
-    """
+    """Render the panel. report_files are daily* .xlsx/.md paths, newest first."""
     if not report_files:
         return (
             '<div class="panel">'

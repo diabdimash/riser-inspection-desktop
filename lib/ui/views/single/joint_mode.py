@@ -2,31 +2,7 @@
 
 
 
-"""Joint mode HTML builders for the Single tab.
-
-Pure HTML builders (no state, no events) used by the joint workflow:
-drop 1–4 photos for one joint, auto-detect photo type per photo,
-extract them all, edit per-photo findings, generate the full
-BOX/PIN/MAIN_TUBE sheet set.
-
-Functions:
-
-* :func:`files_list_html`           — chosen photos list in the
-                                      config panel (filename + delete)
-* :func:`joint_mode_photo_info_html` — info-pill bar (file/type/joint/RFID)
-                                      for the active joint-mode photo
-* :func:`findings_initial_html`     — empty state ("No photos chosen")
-* :func:`findings_pre_extract_html` — empty state ("Awaiting extraction")
-* :func:`initial_sheet_panel`       — initial empty sheets panel
-* :func:`processing_html`           — busy state during sheet generation
-* :func:`sheet_panel_html`          — final tabbed sheet preview
-* :func:`resolve_joint_num`         — utility to find the joint number
-                                      from the first photo with one
-
-The corresponding event handlers (extract_joint, generate_joint,
-upload, photo pick, rotate, clear) live in ``handlers.py`` since they
-mutate state and trigger re-renders.
-"""
+"""Joint mode HTML builders for the Single tab. Plain HTML, no state or events."""
 
 from pathlib import Path
 
@@ -38,13 +14,7 @@ from ...widgets.xlsx_grid import xlsx_grid_html
 
 
 def files_list_html(photos: list) -> str:
-    """File list shown in the LEFT config panel under the Choose
-    photos button.
-
-    One row per photo with filename + delete button. Lives in the
-    config panel so the user can manage their selection before
-    clicking Process all. Empty list shows a friendly call-to-action.
-    """
+    """Chosen photos list in the left config panel, one row per photo with delete."""
     if not photos:
         return (
             '<div class="joint-files-empty">'
@@ -78,17 +48,8 @@ def files_list_html(photos: list) -> str:
 
 
 def joint_mode_photo_info_html(photo: dict) -> str:
-    """Photo info pill bar for the active joint-mode photo.
-
-    Distinct from ``widgets.photo_info.photo_info_html``: this version
-    is read-only and tailored for the Single tab's joint mode, where
-    there's no project context and no editable pills.
-
-    Shows File + Type + Joint + RFID using whatever data is available.
-    Before extraction, only File is meaningful — Type/Joint/RFID
-    show '—'. After extraction, the photo's :class:`Extraction`
-    fills in the real values.
-    """
+    """Read-only info pills (File / Type / Joint / RFID) for the active joint photo.
+    Only File is known before extraction, the rest show a dash."""
     ex = photo.get("extraction")
     safe_name = (photo.get("filename") or "?").replace("<", "&lt;")
     rfid_html = ''
@@ -132,7 +93,7 @@ def joint_mode_photo_info_html(photo: dict) -> str:
 
 
 def findings_initial_html() -> str:
-    """Empty state — no photos chosen yet."""
+    """Empty state, no photos chosen yet."""
     return (
         '<div class="single-empty">'
         f'{ICON_FINDINGS_EMPTY}'
@@ -144,7 +105,7 @@ def findings_initial_html() -> str:
 
 
 def findings_pre_extract_html() -> str:
-    """Empty state — photos chosen but not yet extracted."""
+    """Empty state, photos chosen but not extracted yet."""
     return (
         '<div class="single-empty">'
         f'{ICON_FINDINGS_EMPTY}'
@@ -157,7 +118,7 @@ def findings_pre_extract_html() -> str:
 
 
 def initial_sheet_panel() -> str:
-    """Initial empty sheets panel — no sheets generated yet."""
+    """Empty sheets panel, nothing generated yet."""
     return (
         '<div class="panel single-sheet-panel">'
         '<div class="panel-header"><h2>Sheets</h2>'
@@ -188,13 +149,8 @@ def processing_html(sub_text: str = "Processing…") -> str:
 
 
 def sheet_panel_html(sheets: dict, joint_num: str, active: str) -> str:
-    """Final tabbed sheet preview for joint mode.
-
-    ``sheets`` is a dict ``{"BOX": Path, "PIN": Path, "MAIN_TUBE": Path}``
-    where any of the values may be falsy (sheet not generated).
-    ``active`` is the currently-selected tab. Falls back to the first
-    available sheet if ``active`` isn't in the available set.
-    """
+    """Tabbed sheet preview. `sheets` maps BOX/PIN/MAIN_TUBE to a path or None,
+    falls back to the first available sheet if `active` isn't one of them."""
     available = [s for s in ("BOX", "PIN", "MAIN_TUBE") if sheets.get(s)]
     if not available:
         return initial_sheet_panel()
@@ -234,13 +190,7 @@ def sheet_panel_html(sheets: dict, joint_num: str, active: str) -> str:
 
 
 def resolve_joint_num(state: dict) -> str:
-    """Joint number derivation reused on tab switch.
-
-    Uses the first extraction in the photos list that has a
-    ``joint_number``. Falls back to ``"TEST"`` if none of the photos
-    have an extraction yet, or if no extraction has a joint_number —
-    matching the legacy fallback used in single-photo mode.
-    """
+    """Joint number from the first extraction that has one, else "TEST"."""
     for p in state.get("joint_photos", []):
         ex = p.get("extraction")
         if ex and ex.joint_number:

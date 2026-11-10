@@ -1,11 +1,4 @@
-"""Tests for the pure interpretation zone of ``extract_from_image``.
-
-Every test here drives a canned model response through the vision-extractor
-interface (``FakeVisionExtractor``) and asserts on the resulting ``Extraction``.
-No network, no API key needed — the fake ignores both. The fragile parts
-(fence-stripping, tolerant JSON recovery, the INSP-signature fallback,
-missing-component warnings) can be checked in milliseconds.
-"""
+"""Tests for how extract_from_image reads the model's reply. Uses the fake, no network."""
 
 import json
 
@@ -27,9 +20,7 @@ def _run(response, model="HMF"):
     return result, fake
 
 
-# ---------------------------------------------------------------------------
-# 1. End-to-end: clean JSON parses into the right Extraction.
-# ---------------------------------------------------------------------------
+# Clean JSON gives the right Extraction
 
 def test_clean_json_parses_into_extraction():
     response = json.dumps({
@@ -57,17 +48,15 @@ def test_clean_json_parses_into_extraction():
     assert result.photo_type == "BOX"
     assert len(result.findings) == 1
     assert result.findings[0].component == "K"
-    # Finding.condition is derived as the worst clause condition.
+    # condition is the worst clause
     assert result.findings[0].condition == 3
-    # The fake was actually called, and got the HMF prompt.
+    # the fake got called with the HMF prompt
     assert len(fake.calls) == 1
     _img_arg, prompt = fake.calls[0]
-    assert isinstance(prompt, str) and prompt  # non-empty vision prompt
+    assert isinstance(prompt, str) and prompt
 
 
-# ---------------------------------------------------------------------------
-# 2. Markdown ```json code fences are stripped before parsing.
-# ---------------------------------------------------------------------------
+# ```json fences get stripped
 
 def test_code_fences_are_stripped():
     inner = json.dumps({"photo_type": "PIN", "findings": []})
@@ -78,9 +67,7 @@ def test_code_fences_are_stripped():
     assert result.photo_type == "PIN"
 
 
-# ---------------------------------------------------------------------------
-# 3. Trailing prose after the JSON object is tolerated (robust recovery).
-# ---------------------------------------------------------------------------
+# Text after the JSON is ignored
 
 def test_trailing_prose_is_recovered():
     inner = json.dumps({"photo_type": "BOX", "findings": []})
@@ -91,15 +78,12 @@ def test_trailing_prose_is_recovered():
     assert result.photo_type == "BOX"
 
 
-# ---------------------------------------------------------------------------
-# 4. An INSP-XX signature placed in the findings array is recovered to the
-#    signature field, and never leaks out as a real finding.
-# ---------------------------------------------------------------------------
+# An INSP-XX in the findings becomes the signature, not a finding
 
 def test_inspector_signature_in_findings_is_recovered():
     response = json.dumps({
         "photo_type": "BOX",
-        # No top-level signature — the model put it in findings instead.
+        # no signature field, the model put it in findings
         "findings": [
             {"component": "INSP", "raw_text": "INSP-DA", "clauses": []},
             {"component": "K", "raw_text": "K-2#",
@@ -111,17 +95,14 @@ def test_inspector_signature_in_findings_is_recovered():
     result, _ = _run(response)
 
     assert result.signature == "DA"
-    # INSP is never a real finding.
     assert all(f.component != "INSP" for f in result.findings)
     assert any("findings array" in w for w in result.warnings)
 
 
-# ---------------------------------------------------------------------------
-# 5. Missing expected components for the photo type raise a warning.
-# ---------------------------------------------------------------------------
+# Missing components for the photo type give a warning
 
 def test_missing_expected_components_warns():
-    # HMF BOX expects {H1, H2, C, K, B, MT, LP}; we supply only K.
+    # HMF BOX expects H1, H2, C, K, B, MT, LP; we only give K
     response = json.dumps({
         "photo_type": "BOX",
         "findings": [

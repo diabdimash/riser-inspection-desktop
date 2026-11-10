@@ -1,5 +1,5 @@
-"""Reports tab CSS — daily report bar, KPI strip, alerts panel,
-activity feed, previous reports, photo dialog."""
+"""Reports tab CSS: report bar, KPIs, alerts, activity, past reports,
+photo dialog."""
 
 CSS = r"""
 /* ============================================================

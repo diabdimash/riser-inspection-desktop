@@ -1,32 +1,6 @@
-"""The vision-model interface: everything that talks to the vision model.
+"""Sends a photo and a prompt to the vision model and returns its raw text.
 
-``extraction.py`` interprets the model's answer (JSON recovery, finding
-parsing, signature handling). This module owns the other half — the
-*transport*: encoding the image, calling the model, and unwrapping the
-raw text out of the provider's response.
-
-The interface is the :class:`VisionExtractor` interface::
-
-    extract(img: PIL.Image, prompt: str) -> str      # raw model text
-
-``extract`` returns the model's raw text (which is *meant* to be JSON but
-often arrives wrapped in ```json fences or with trailing prose). Cleaning
-and parsing that text is deliberately left to ``extraction.py`` so it
-stays in the pure, testable zone.
-
-Two adapters satisfy the interface:
-
-  * :class:`VisionModelExtractor` — the real one; owns the
-    provider's client, the vision-model id, base64 encoding, the wire
-    ``media_type``, and the ``msg.content[0].text`` response-shape
-    assumption (guarded, so a malformed response fails as a readable
-    :class:`VisionExtractorError` instead of a cryptic ``IndexError``).
-  * ``FakeVisionExtractor`` (under ``tests/``) — returns canned strings so
-    the whole extract → parse → fill pipeline can be tested without the
-    network.
-
-The adapter is riser-model agnostic: it never hears "HMF" or "FTH". The
-caller resolves the riser model to a prompt and hands only that prompt in.
+Parsing that text is extraction.py's job. Tests use a fake with the same extract() method.
 """
 
 from __future__ import annotations
@@ -41,36 +15,21 @@ from .config import VISION_MODEL, VISION_MAX_TOKENS
 
 
 class VisionExtractorError(Exception):
-    """Raised when the vision model's response can't be read.
-
-    Today this covers an unexpected response shape (empty content, or a
-    first content block that isn't text). Network/transport errors from
-    the underlying client still propagate as their own exception types —
-    retry/backoff classification is a deliberate non-goal here and would
-    live in the real adapter if it were ever wanted.
-    """
+    """The response had an unexpected shape. Network errors pass through as-is."""
 
 
 class VisionExtractor(Protocol):
-    """The interface. An image plus a prompt in, the model's raw text out.
-
-    Structural — an adapter satisfies this just by having a matching
-    ``extract`` method; no inheritance required.
-    """
+    """Anything with extract(img, prompt) -> raw text."""
 
     def extract(self, img: Image.Image, prompt: str) -> str:
         ...
 
 
 def _image_to_base64(img: Image.Image) -> str:
-    """Encode a PIL image as base64 JPEG, downsampling very large photos.
+    """Encode as base64 JPEG, shrinking anything over 2400 px on the long side.
 
-    The 2400-px long-side cap is chosen as a balance between pixel
-    fidelity and token cost. Lane-shift errors (the model assigning one
-    painted row's content to the wrong component) come from poor vertical
-    discrimination between adjacent rows — too low a resolution and rows
-    blur into each other. 2400 keeps each painted character recognisable
-    on typical riser-photo crops without blowing up the input token count.
+    Go much lower and adjacent painted rows blur together, so the model puts
+    a row on the wrong component. Higher just costs more tokens.
     """
     buf = BytesIO()
     if img.mode != "RGB":
@@ -82,13 +41,7 @@ def _image_to_base64(img: Image.Image) -> str:
 
 
 class VisionModelExtractor:
-    """Real adapter — sends the photo to the vision model.
-
-    Owns the vision-model id and token cap (defaulted from
-    ``lib/config.py``), so which model is used is configured in exactly
-    one place. Constructed once with an API key; the client is reused
-    across calls.
-    """
+    """The real one. Model id and token cap come from lib/config.py."""
 
     def __init__(
         self,
@@ -96,9 +49,7 @@ class VisionModelExtractor:
         model_id: str = VISION_MODEL,
         max_tokens: int = VISION_MAX_TOKENS,
     ):
-        # Imported here rather than at module top so importing this module
-        # (e.g. for the interface or the fake) doesn't require the client
-        # to be constructable.
+        # imported here so the fake and tests don't need the client
         from anthropic import Anthropic
 
         self.model_id = model_id

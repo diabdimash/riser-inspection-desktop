@@ -1,16 +1,7 @@
-"""Cell coordinates for the HMF Pin inspection sheet template.
+"""Cell coordinates for the HMF Pin sheet.
 
-Sub-field keys match HMF Notation Standard v0.5 sections 8.5-8.6:
-    wall, isf_pit, isf_scor  - line components (Pin uses Initial Surface
-                                Finish, not Seal Groove, and has all 3 zones)
-    wall, isf_pit, isf_scor, ltp_pit, ltp_scor  - Main Tube
-
-Note: the Pin sheet does NOT have seal-groove sub-fields (those are Box-only
-per the standard). The surface-finish section on Pin is labelled "Initial
-Surface Finish" with zones A, B, C. Keys here use isf_* to match routing.py.
-
-These coordinates were verified by writing test markers into the actual
-template and confirming they appeared in the right visual positions.
+No seal groove on Pin; lines use Initial Surface Finish (isf_*) with zones A-C.
+Checked by writing markers into the real template.
 """
 
 CONFIG = {

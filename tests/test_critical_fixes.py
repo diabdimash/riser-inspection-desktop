@@ -1,7 +1,4 @@
-"""Checks for the fixes to the most serious bugs: sheets never left blank,
-"not installed" never written as fit, LP markings without a condition,
-templates found from any folder, and sheet failures reported as failures.
-"""
+"""Tests for the sheet-generation bug fixes."""
 
 from types import SimpleNamespace
 
@@ -35,9 +32,7 @@ def _box_config():
     return get_riser_model(MODEL).config("Box")
 
 
-# ---------------------------------------------------------------------------
 # A failed write never leaves a blank sheet behind
-# ---------------------------------------------------------------------------
 
 
 def test_a_control_character_no_longer_blanks_the_sheet(tmp_path):
@@ -67,9 +62,7 @@ def test_a_failed_save_keeps_the_sheet_generated_before(tmp_path, monkeypatch):
     assert sorted(p.name for p in tmp_path.iterdir()) == [sheet.name]  # no temp file left
 
 
-# ---------------------------------------------------------------------------
 # "Not installed" is not condition 2
-# ---------------------------------------------------------------------------
 
 
 def test_a_component_not_installed_is_not_written_as_fit(tmp_path):
@@ -84,9 +77,7 @@ def test_a_component_not_installed_is_not_written_as_fit(tmp_path):
     assert "not installed" in str(cells.get(booster["notes"])).lower()
 
 
-# ---------------------------------------------------------------------------
-# An LP marking without a condition no longer stops the sheet
-# ---------------------------------------------------------------------------
+# An LP marking without a condition doesn't stop the sheet
 
 
 def test_an_lp_marking_without_a_condition_still_builds_the_sheet(tmp_path):
@@ -103,9 +94,7 @@ def test_an_lp_marking_without_a_condition_still_builds_the_sheet(tmp_path):
     assert (tmp_path / f"BOX_{SHORT}.xlsx").exists()
 
 
-# ---------------------------------------------------------------------------
-# Templates are found whichever folder the app is started from
-# ---------------------------------------------------------------------------
+# Templates are found whatever folder the app starts from
 
 
 def test_templates_are_found_from_another_folder(tmp_path, monkeypatch):
@@ -118,9 +107,7 @@ def test_templates_are_found_from_another_folder(tmp_path, monkeypatch):
     assert result.errors == []
 
 
-# ---------------------------------------------------------------------------
-# Generating sheets: mixed-up photo types and failed sheets are failures
-# ---------------------------------------------------------------------------
+# Mixed-up photo types and failed sheets count as failures
 
 
 def _state(tmp_path, photos):

@@ -1,14 +1,6 @@
+"""Writes a FillResult into a copy of the sheet template, and reads it back.
 
-
-
-
-
-
-"""Write a FillResult into a copy of the inspection sheet template.
-
-Uses openpyxl to write cell values. For best results, clean the template
-files first (break external links, remove stale named ranges) — see the
-README for instructions.
+Clean the templates first (break external links, drop stale named ranges), see README.
 """
 
 import os
@@ -31,16 +23,9 @@ def write_filled_sheet(
     output_dir: Optional[Path] = None,
     filename: Optional[str] = None,
 ) -> Path:
-    """Copy the template, write all cell values, save.
+    """Copy the template, write the cells, save. Returns the saved path.
 
-    Arguments:
-        config: sheet config dict (hmf_box / hmf_pin / hmf_maintube)
-        fill: FillResult containing cell_values and warnings
-        joint_number: used in the default filename; overridden by `filename`
-        output_dir: where to save; defaults to OUTPUT_DIR from config.py
-        filename: explicit filename. If None, a timestamped default is used.
-
-    Returns the path of the saved file.
+    Without `filename` we make a timestamped name; without `output_dir` it goes to OUTPUT_DIR.
     """
     template_path = (TEMPLATES_DIR / config["template_file"]).resolve()
     if not template_path.exists():
@@ -62,17 +47,14 @@ def write_filled_sheet(
         )
     output_path = out_dir / output_name
 
-    # keep_links=False drops external formula references that openpyxl
-    # can't roundtrip. If you've cleaned the template (broken all external
-    # links via Data > Edit Links > Break Link), this is a harmless no-op.
+    # keep_links=False drops external links openpyxl can't round-trip (no-op on a cleaned template)
     wb = openpyxl.load_workbook(str(template_path), keep_links=False)
     ws = wb[config["sheet_name"]]
 
     write_errors = []
     for coord, value in fill.cell_values.items():
         if isinstance(value, str) and ILLEGAL_CHARACTERS_RE.search(value):
-            # Control characters (from a paste or the photo reading) are
-            # not allowed in an xlsx cell: drop them rather than lose the sheet.
+            # xlsx can't store control characters, strip them instead of losing the sheet
             value = ILLEGAL_CHARACTERS_RE.sub("", value)
             fill.warnings.append(f"{coord}: removed characters Excel cannot store")
         try:
@@ -80,9 +62,7 @@ def write_filled_sheet(
         except Exception as e:
             write_errors.append(f"{coord}: {e}")
 
-    # Saved to a temporary file first and moved into place only once the
-    # save has worked: a failure never leaves a blank template, or wipes a
-    # sheet generated earlier, under the real name.
+    # Save to a temp file and swap it in, so a failed save can't leave a blank sheet behind.
     fd, tmp_name = tempfile.mkstemp(suffix=".xlsx", dir=out_dir)
     os.close(fd)
     try:
@@ -102,26 +82,12 @@ def write_filled_sheet(
     return output_path
 
 
-# ---------------------------------------------------------------------
-# Readback: turn a generated xlsx back into a FillResult.
-#
-# Used by the Merit upload flow to rebuild the payload from the
-# already-written xlsx instead of re-extracting from photos. This way
-# any manual edits the inspector made directly in Excel are preserved.
-#
-# Conceptually the inverse of ``write_filled_sheet``: walks every cell
-# coordinate the config knows about and reads its current value.
-# ---------------------------------------------------------------------
+# --- Readback ---
+# Merit upload reads the generated xlsx back, so edits made in Excel go up too.
 
 
 def read_filled_sheet(xlsx_path: Path, config: dict) -> Optional[FillResult]:
-    """Read cell values back from a generated Excel file.
-
-    Reconstructs a FillResult by reading every cell defined in ``config``
-    (meta + per-component overall/notes + per-sub-field zones).
-
-    Returns ``None`` if the file doesn't exist or the config is missing.
-    """
+    """Read every cell the config knows about back into a FillResult. None if no file or config."""
     if not xlsx_path.exists() or config is None:
         return None
 
@@ -146,7 +112,7 @@ def read_filled_sheet(xlsx_path: Path, config: dict) -> Optional[FillResult]:
                         if v is not None:
                             cell_values[cell] = v
 
-    # Also read meta fields (serial, RFID) if present
+    # meta fields (serial, RFID)
     meta = config.get("meta", {})
     for key, cell in meta.items():
         if isinstance(cell, str) and _looks_like_cell(cell):
@@ -159,7 +125,7 @@ def read_filled_sheet(xlsx_path: Path, config: dict) -> Optional[FillResult]:
 
 
 def _looks_like_cell(s: str) -> bool:
-    """Check if a string looks like an Excel cell reference (e.g. 'D22')."""
+    """Rough check for a cell ref like 'D22'."""
     if not s or len(s) < 2 or len(s) > 5:
         return False
     return s[0].isalpha() and s[-1].isdigit()

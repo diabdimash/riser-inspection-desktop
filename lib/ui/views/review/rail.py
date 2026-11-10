@@ -1,22 +1,4 @@
-"""Joint rail panel for the Review tab.
- 
-Renders the LEFT column of the review tab: joint list with status
-indicator + photo count, filter chips (All / Needs attention / Ready /
-Extracted / Sheets / Uploaded), inline search box, top progress bar
-showing upload completion across the project.
- 
-Each joint row is clickable and triggers ``ctx["select_joint"]`` which
-is set by ``handlers.py`` (it kicks off async photo loading).
- 
-Public API:
- 
-* :func:`build` — create the rail layout under the current NiceGUI
-  parent and stuff element refs onto ``ctx``.
-* :func:`apply_filter` — show/hide rail items per the active filter
-  + search query (called by handlers when either changes).
-* :func:`render` — full rebuild of rail items (called by master
-  refresh after the project changes).
-"""
+"""Joint list on the left of the Review tab, with filter chips, search and upload progress."""
  
 import logging
 import re
@@ -29,10 +11,7 @@ from ...theme import joint_status_view, side_badges
 logger = logging.getLogger(__name__)
  
  
-# Filter chip definitions: (key, label, predicate(view)). Predicates
-# receive the unified status view (stage + qualifiers) so a filter can
-# key off the pipeline stage OR a cross-cutting signal like "needs
-# attention" (any qualifier present).
+# (key, label, predicate). Predicates get the joint's status view (stage + flags).
 FILTERS = [
     ("all",       "All",             lambda v: True),
     ("attention", "Needs attention", lambda v: v["needs_attention"]),
@@ -44,10 +23,7 @@ FILTERS = [
  
  
 def _natural_key(value):
-    """Human/natural sort key so the rail lists joints 1, 2, 10, 100
-    (not 1, 10, 100, 2) and groups prefixed IDs sensibly (PAR-29,
-    PAR-100, PAR-100B). Mirrors the dashboard's sort; kept local so
-    this view stays self-contained."""
+    """Natural sort key: 1, 2, 10, 100 instead of 1, 10, 100, 2. Same as the dashboard's."""
     return [
         int(tok) if tok.isdigit() else tok.lower()
         for tok in re.split(r"(\d+)", str(value))
@@ -55,12 +31,7 @@ def _natural_key(value):
  
  
 def build(state: AppState, ctx: dict) -> None:
-    """Build the rail layout under the current parent.
- 
-    Populates ``ctx`` with: ``rail``, ``rail_count``, ``filter_toggle``,
-    ``rail_progress``, ``filters_row``, ``rail_list``, ``rail_empty``,
-    ``chip_refs`` (dict of filter key → chip element).
-    """
+    """Build the rail and put its elements on `ctx`."""
     rail = ui.element("aside").classes("rail")
     ctx["rail"] = rail
     with rail:
@@ -86,8 +57,7 @@ def build(state: AppState, ctx: dict) -> None:
                 )
             ctx["rail_progress"] = ui.html('')
  
-        # Search — raw HTML for full layout control. Quasar's nested
-        # input structure makes absolute-positioned icons fragile.
+        # Plain HTML search box, positioning the icon inside Quasar's input is fiddly.
         ui.html(
             '<div class="rail-search">'
             '<svg class="rail-search-icon" viewBox="0 0 24 24" '
@@ -135,22 +105,15 @@ def build(state: AppState, ctx: dict) -> None:
                 "click", lambda: _clear_filter_and_search(state, ctx)
             )
  
-    # Rail-search JS bridge handler — uses the global emitEvent set up
-    # by view.py; we listen on the server side.
+    # Typing in the search box comes in through the rail_search event.
     ui.on("rail_search", lambda e: _on_rail_search(state, ctx, e))
  
  
 def render(state: AppState, ctx: dict) -> None:
-    """Rebuild the rail items + filter chip counts + progress bar.
- 
-    Called by ``handlers.refresh`` whenever the project, joint
-    statuses, or selection might have changed.
- 
-    The joint list comes from ``state.known_joints()`` — the set
-    discovered by the last prime (config joints UNION on-disk folders),
-    read entirely from the cache. This is deliberate: walking the
-    project tree here, on the UI thread, is what used to freeze the
-    "Building views" step on a single slow Google Drive folder.
+    """Rebuild the joint list, chip counts and progress bar.
+
+    Joints come from the cache (state.known_joints), not a folder walk:
+    walking the tree here froze the app on a slow Google Drive folder.
     """
     ctx["rail_list"].clear()
     ctx["rail_items"].clear()
@@ -169,8 +132,7 @@ def render(state: AppState, ctx: dict) -> None:
             serial = state.project.joint_dict.get(short, "")
             status = state.status_of(short)
             per_status[short] = status
-            # One cached detail read serves the filter view, the partial
-            # dot, and the "new photos waiting" badge below.
+            # One cached read for the filter, the side badges and the new-photos count.
             detail = state.detail_of(short)
             view = joint_status_view(status, detail)
             for k, _, pred in FILTERS:
@@ -240,7 +202,6 @@ def render(state: AppState, ctx: dict) -> None:
     else:
         ctx["rail_progress"].content = ''
  
-    # Filter chip counts
     for k, label, _ in FILTERS:
         chip = ctx["chip_refs"][k]
         chip.clear()
@@ -249,7 +210,7 @@ def render(state: AppState, ctx: dict) -> None:
         if k == ctx["active_filter"]["key"]:
             chip.classes(add="active")
  
-    # Side-effect for tab badge
+    # Count on the tab badge.
     if hasattr(state, "set_tab_count"):
         not_uploaded = sum(
             1 for s in per_status.values() if s != "uploaded"
@@ -260,15 +221,14 @@ def render(state: AppState, ctx: dict) -> None:
  
  
 def set_filter(state: AppState, ctx: dict, key: str) -> None:
-    """Activate a filter chip; updates chip styling + applies filter."""
+    """Switch to a filter chip and apply it."""
     ctx["active_filter"]["key"] = key
     for k, chip in ctx["chip_refs"].items():
         if k == key:
             chip.classes(add="active")
         else:
             chip.classes(remove="active")
-    # Show a small dot on the filter toggle when a non-default filter
-    # is active, so users can tell at a glance even when chips are hidden.
+    # Dot on the filter button when a filter is on, so you can see it with the chips hidden.
     if key == "all":
         ctx["filter_toggle"].classes(remove="has-active")
     else:
@@ -277,7 +237,7 @@ def set_filter(state: AppState, ctx: dict, key: str) -> None:
  
  
 def apply_filter(state: AppState, ctx: dict) -> None:
-    """Show/hide rail items per the active filter + search query."""
+    """Show or hide joints by the current filter and search text."""
     if not state.project:
         return
     pred = next(
@@ -307,7 +267,7 @@ def apply_filter(state: AppState, ctx: dict) -> None:
  
  
 def _toggle_filters(ctx: dict) -> None:
-    """Expand/collapse the filter chip row."""
+    """Open or close the filter chip row."""
     ctx["filters_open"]["value"] = not ctx["filters_open"]["value"]
     if ctx["filters_open"]["value"]:
         ctx["filters_row"].classes(add="open")
@@ -318,7 +278,7 @@ def _toggle_filters(ctx: dict) -> None:
  
  
 def _clear_filter_and_search(state: AppState, ctx: dict) -> None:
-    """Reset filter to 'all' and clear search box (state + DOM)."""
+    """Back to 'all' and empty the search box."""
     ctx["search_query"]["value"] = ""
     ui.run_javascript(
         'document.querySelectorAll(".rail-search-input")'

@@ -1,4 +1,4 @@
-"""Riser Inspection System — entry point."""
+"""Starts the Riser Inspection app."""
 
 import os
 from pathlib import Path

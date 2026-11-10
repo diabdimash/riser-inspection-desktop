@@ -2,26 +2,10 @@
 
 
 
-"""Cell coordinates for the FT-H Pin inspection sheet template.
+"""Cell coordinates for the FT-H Pin sheet (OPS-570-SF-1032 Rev 04).
 
-Sub-field keys match HMF Notation Standard v0.8:
-    wall, isf_pit, isf_scor - line components (3 zones, same as HMF Pin)
-    wall, isf_pit, isf_scor, ltp_pit, ltp_scor - Main Tube (zone A only)
-
-Differences from HMF Pin:
-  * Line components have the same 3-zone structure as HMF Pin (A/B/C on
-    Wall and Initial Surface Finish). No FT-H-specific zone expansion on
-    the Pin side.
-  * MT has only zone A on Wall, Initial Surface Finish, and Lifting Tool
-    Profile sub-fields. Unlike FT-H Box, FT-H Pin MT does retain the LP
-    section.
-  * DPG (Dowel Pin Groove) is a Pin-side location qualifier analogous to
-    SG on Box MT — details deferred until full DPG spec is available.
-    Routing entries for DPG will be added to routing.py when ready;
-    DPG-specific sub-fields (if any) will be added to MT below.
-
-Coordinates verified against FT-H_Pin_Annual_Inspection_Sheet.xlsx
-(Doc OPS-570-SF-1032 Rev 04).
+Lines have 3 zones like HMF Pin. MT is zone A only but keeps the LP section.
+DPG sub-fields, if any, get added to MT once we have the real DPG spec.
 """
 
 CONFIG = {
@@ -30,15 +14,8 @@ CONFIG = {
     "template_file": "FTH_PIN.xlsx",
     "sheet_name":    "PIN END",
 
-    # FT-H Pin Annual inspection uses HMF-style 3-zone structure
-    # (A/B/C) on line components — same as HMF Pin. Verified from
-    # Merit's view_inspectionedit.js getStandardPostData branch for
-    # FT-H risers, where pin chokeLine/killLine/etc. use:
-    #   preRepair: {A, B, C}
-    #   preRepairSurfaceFinish.scoring: {A, B, C}
-    #   preRepairSurfaceFinish.pitting: {A, B, C}
-    # No zone translation needed; the merit/payload builder falls back
-    # to identity (A→A, B→B, C→C) when merit_zone_maps is absent.
+    # no merit_zone_maps: Merit uses plain A/B/C for FT-H Pin lines too
+    # (checked in Merit's view_inspectionedit.js)
 
     "meta": {
         "serial":  "B5",
@@ -87,9 +64,7 @@ CONFIG = {
             "name": "MAINTUBE (PIN)",
             "overall":  "D142",
             "notes":    "D143",
-            # MT has only zone A on FT-H Pin. Includes LP sub-fields
-            # (unlike FT-H Box). Writing zones B/C/D to MT or LP on
-            # FT-H emits a warning via the zone-unused check.
+            # zone A only, other zones warn in fill. Has LP, unlike FT-H Box.
             "wall":     {"A": "E158"},
             "isf_pit":  {"A": "E163"},
             "isf_scor": {"A": "E166"},

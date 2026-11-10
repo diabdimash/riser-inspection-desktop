@@ -1,20 +1,9 @@
-"""KPI strip widget for the Reports tab.
-
-Top-of-tab summary: Reports generated · Last report · Cond 4 alerts ·
-Cond 5 alerts. Cond 5 card glows red when there's any to surface that
-findings need urgent attention.
-
-Pure HTML builder — no state, no events.
-"""
+"""KPI strip at the top of the Reports tab. Plain HTML, no state."""
 
 
 def kpi_strip(report_count: int, last_dt, c4: int, c5: int) -> str:
-    """Render the KPI strip.
-
-    ``last_dt`` is a ``datetime`` (or ``None`` if no reports exist).
-    ``c4`` and ``c5`` are condition-4/5 finding counts across the
-    project. The cond-5 card switches to a red theme when ``c5 > 0``.
-    """
+    """Render the KPI strip. last_dt is None when there are no reports yet,
+    and the cond 5 card turns red when c5 > 0."""
     last_str = "—"
     last_sub = "No reports yet"
     if last_dt:

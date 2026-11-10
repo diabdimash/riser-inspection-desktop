@@ -1,35 +1,8 @@
 """Dashboard event handlers.
 
-Each handler is a module-level function taking ``ctx`` (and optional
-event payload) as parameters. ``view.build_dashboard`` imports them
-and attaches them inline to the right UI elements during layout build,
-so Quasar reactive bindings (e.g. ``q-checkbox`` ``update:model-value``)
-fire correctly and there's no closure-capture juggling.
-
-Handlers:
-
-* :func:`render_table`      — re-render the joints table from
-                              ``rows_cache`` filtered through
-                              ``view_state``.
-* :func:`on_status_toggle`  — flip a single status filter on/off
-                              and re-render.
-* :func:`set_all_statuses`  — toggle every status filter at once
-                              (called by the All / None buttons in the
-                              filter menu).
-* :func:`on_sort`           — handle a sortable column header click
-                              (cycle asc → desc → asc).
-* :func:`on_filter_change`  — handle a keystroke in the free-text
-                              filter input.
-* :func:`do_export`         — write a CSV of currently-visible rows.
-* :func:`refresh`           — recompute rows from disk + push to all
-                              UI slots. The view returns this from
-                              ``build_dashboard``.
-
-``ctx`` carries everything a handler needs: UI element refs (set by
-the layout in view.py), view-local mutable state (``view_state``,
-``status_filter``, ``rows_cache``), and pure helper callables
-(``filter_and_sort``, ``compute_rows``, ``build_table_html``,
-``build_kpi_cards``, ``build_progress_panel``, ``label_for``).
+Plain functions taking `ctx` (UI refs, view state, helper callables). view.py
+attaches them inline while building the layout so the Quasar checkbox
+bindings actually fire.
 """
 
 import csv
@@ -76,13 +49,13 @@ def render_table(ctx: dict, state: AppState) -> None:
 
 def on_status_toggle(ctx: dict, state: AppState,
                      status_key: str, value) -> None:
-    """One status checkbox flipped — update filter and re-render."""
+    """One status checkbox flipped, update the filter and re-render."""
     ctx["status_filter"][status_key] = bool(value)
     render_table(ctx, state)
 
 
 def set_all_statuses(ctx: dict, state: AppState, value: bool) -> None:
-    """All / None toggle — set every status filter to ``value``."""
+    """All / None buttons: set every status filter to `value`."""
     for k in ctx["status_filter"]:
         ctx["status_filter"][k] = value
     for cb in ctx["cb_refs"].values():
@@ -91,7 +64,7 @@ def set_all_statuses(ctx: dict, state: AppState, value: bool) -> None:
 
 
 def on_sort(ctx: dict, state: AppState, e) -> None:
-    """Sort header click — cycle asc → desc → asc on repeat clicks."""
+    """Sort header click, flips asc/desc on repeat clicks."""
     col = e.args if isinstance(e.args, str) else (
         e.args[0]
         if isinstance(e.args, (list, tuple)) and e.args else None
@@ -108,7 +81,7 @@ def on_sort(ctx: dict, state: AppState, e) -> None:
 
 
 def on_filter_change(ctx: dict, state: AppState, e) -> None:
-    """Free-text filter input changed — apply and re-render."""
+    """Filter text changed, re-render."""
     text = e.args if isinstance(e.args, str) else ""
     ctx["view_state"]["filter"] = (text or "").strip()
     render_table(ctx, state)
@@ -149,8 +122,7 @@ def do_export(ctx: dict, state: AppState) -> None:
 
 
 async def do_create_joint_folders(ctx: dict, state: AppState) -> None:
-    """Show which joint folders are missing from the project folder, and
-    create them once confirmed. Folders that exist are left alone."""
+    """Preview the missing joint folders, then create them if the user confirms."""
     from html import escape
 
     from ....joint_folders import create_joint_folders, plan_joint_folders
@@ -219,11 +191,7 @@ async def do_create_joint_folders(ctx: dict, state: AppState) -> None:
 
 
 def refresh(ctx: dict, state: AppState) -> None:
-    """Recompute rows from disk + push to every UI slot.
-
-    Called when a project is (re)loaded — the top-level shell wraps
-    this in a no-arg lambda so it can pass it to the tab loader.
-    """
+    """Recompute rows from disk and push them to every UI slot. Runs on project load."""
     if not state.project:
         return
     ctx["rows_cache"], counts = ctx["compute_rows"](state)

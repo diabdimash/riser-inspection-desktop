@@ -1,17 +1,8 @@
-"""Photo preparation — orientation correction before extraction.
+"""Turns photos upright before extraction, since the model misreads sideways text.
 
-Riser photos arrive at arbitrary rotations depending on how the inspector
-held the camera. The vision model reads painted markings far more reliably
-when the text is upright, so every photo is auto-rotated on the way in.
-
-Tesseract OCR is required for this: without it detection returns 0 (no
-rotation) so the app still runs, but sideways photos are read sideways
-and misread. It is looked for on the PATH and then in the folders the
-Windows installer uses, which it does not add to the PATH by itself.
-The app warns when a project is loaded if Tesseract cannot be found.
-
-Previously lived in ``lib/batch.py``; it was the only part of that module
-still in use once the batch UI was retired.
+Needs Tesseract. Without it nothing gets rotated (the app warns on project load).
+We check PATH and then the default install folders, because the Windows
+installer doesn't add itself to PATH.
 """
 
 import os
@@ -23,7 +14,7 @@ _ROTATION_KEYWORDS = {"BOX", "PIN", "RH", "MT", "LP", "H1", "H2",
 
 _TESSERACT_AVAILABLE = None
 
-# Where the Windows installer puts Tesseract.
+# default Tesseract install locations on Windows
 _WINDOWS_INSTALLS = (
     r"C:\Program Files\Tesseract-OCR\tesseract.exe",
     r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
@@ -64,12 +55,9 @@ def tesseract_found() -> bool:
 
 
 def detect_text_rotation(image: Image.Image) -> int:
-    """Detect the rotation needed to make text upright.
+    """Return 0, 90, 180 or 270: the rotation that makes the most riser keywords readable.
 
-    Uses Tesseract OCR at 4 rotations on a small inverted crop,
-    looking for known riser keywords. Returns 0, 90, 180, or 270.
-
-    Returns 0 if Tesseract is not installed or detection fails.
+    Returns 0 if Tesseract is missing or nothing matched.
     """
     if not _check_tesseract():
         return 0
@@ -102,7 +90,7 @@ def detect_text_rotation(image: Image.Image) -> int:
 
 
 def auto_rotate_image(image: Image.Image) -> Image.Image:
-    """Detect text rotation and apply it. Returns the rotated image."""
+    """Rotate the photo upright if we can tell which way is up."""
     if image is None:
         return None
     degrees = detect_text_rotation(image)

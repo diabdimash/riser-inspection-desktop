@@ -1,5 +1,5 @@
-"""Base CSS — variables, layout primitives, header, tabs, buttons,
-inputs, tables, pills, condition badges, utility classes."""
+"""Base CSS: variables, layout, header, tabs, buttons, inputs, tables,
+pills, condition badges, utilities."""
  
 CSS = r"""
 /* ============================================================

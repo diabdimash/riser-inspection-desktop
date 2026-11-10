@@ -1,27 +1,7 @@
-"""Extraction service — operations that turn a photo file (or PIL image)
-into an :class:`Extraction` plus its associated photo dict.
+"""Load photos, rotate them upright and run the vision model on them.
 
-Two main entry points:
-
-* :func:`extract_one_photo` — async; loads one photo, applies Tesseract
-  auto-rotation, calls the vision API, returns a photo dict containing
-  the rotated image + the extraction.
-
-* :func:`lazy_load_joint_photos` — sync; loads every photo in a joint
-  directory and applies Tesseract rotation only (NO vision-model call). Used by
-  views that want to show photos quickly so the user can verify the
-  rotation before paying for extraction.
-
-Both produce the same shape of photo dict::
-
-    {"filename": str, "image": PIL.Image | None,
-     "type": "UNKNOWN" | "ERROR" | "BOX" | …,
-     "extraction": Extraction | None,
-     "error": str  # only on the ERROR path
-    }
-
-so callers can mutate one in place to add an extraction later (e.g. a
-two-stage "auto-rotate first, extract on click" workflow).
+Both functions return the same photo dict shape ({filename, image, type,
+extraction, error}), so a rotated-only photo can get its extraction added later.
 """
 
 import asyncio
@@ -38,20 +18,11 @@ logger = logging.getLogger(__name__)
 
 async def extract_one_photo(photo_path: Path, api_key: str,
                             model: str) -> dict:
-    """Load a single photo from disk, auto-rotate via Tesseract, run the
-    vision API on it, and return a photo dict (see module docstring).
+    """Load one photo, rotate it upright, run the vision model, return a photo dict.
 
-    ``model`` selects which joint type's vision prompt is used (HMF /
-    FTH) and is required — pass the project's ``riser_model`` so
-    FT-H joints get the FT-H prompt (zones A–D, DPG location
-    vocabulary, etc.). A missing model would silently fall back to
-    HMF, which would produce subtly wrong extractions for FT-H
-    projects (no DPG, no zone D).
-
-    Auto-rotate is retried up to 3 times. Every other failure returns
-    an ``"ERROR"`` photo dict with the exception message in ``error``;
-    we never raise out of this function so a single bad photo doesn't
-    abort a bulk operation.
+    model is required (the project's riser_model); otherwise FT-H joints
+    would get the HMF prompt. Failures come back as an ERROR dict instead
+    of raising, so one bad photo doesn't stop a bulk run.
     """
     if not model:
         raise ValueError(
@@ -100,10 +71,7 @@ async def extract_one_photo(photo_path: Path, api_key: str,
             "type": (ex.photo_type or "UNKNOWN").upper(),
             "extraction": ex,
             "warnings": photo_warnings,
-            # When THIS photo's extraction was produced. Used to tell
-            # newly-arrived photos from ones already reviewed/generated.
-            # Stamped only on a fresh extraction; the incremental merge
-            # preserves it for kept photos (never re-stamps).
+            # Only set on a fresh extraction; used to flag new photos.
             "extracted_at": datetime.now().isoformat(),
         }
     except Exception as e:
@@ -115,18 +83,10 @@ async def extract_one_photo(photo_path: Path, api_key: str,
 
 
 def lazy_load_joint_photos(joint_dir: Path) -> list:
-    """Load every photo file in ``joint_dir`` and apply Tesseract
-    auto-rotation. Does NOT call the vision API — extraction stays
-    ``None`` on each returned photo dict.
+    """Load and rotate every photo in joint_dir, without calling the vision model.
 
-    Designed to run in a thread executor so the UI doesn't freeze on
-    slow Tesseract calls — Tesseract probes the image at four
-    rotations on a small thumbnail, so wall time is roughly
-    ``photos × 0.5–2 s``.
-
-    Returns ``[]`` for missing / empty directories — never raises.
-    Errors loading individual files become ``"ERROR"`` photo dicts so
-    a single corrupt file doesn't drop the rest.
+    Run it off the UI thread, Tesseract takes 0.5 to 2 s per photo.
+    Bad files come back as ERROR dicts; a missing folder gives [].
     """
     from ...image_prep import auto_rotate_image
 
@@ -175,8 +135,6 @@ def lazy_load_joint_photos(joint_dir: Path) -> list:
                 "warnings": photo_warnings,
             }
 
-    # Several at a time: on Google Drive each photo is a download, and the
-    # auto-rotate check is a separate program, so one after another is
-    # needlessly slow.
+    # In parallel: each photo is a Drive download plus a Tesseract run.
     photos.extend(parallel_map(load_one, photo_files))
     return photos

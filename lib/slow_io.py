@@ -1,11 +1,8 @@
-"""Reading folders that may never answer.
+"""Reads from folders that may never answer.
 
-A project folder on Google Drive (streamed, not mirrored) can leave a
-read waiting for as long as Drive takes to fetch the file, or forever if
-it is offline. Anything that reads the project folder from the app goes
-through here: it runs in a background thread, the app stops waiting after
-a time limit, and the thread is a daemon, so a read Drive never answers
-can neither freeze the page nor keep the app from closing.
+A streamed Google Drive folder can hang a read forever if Drive is offline.
+So reads run in daemon threads with a time limit: a stuck one can't freeze
+the page or stop the app from closing.
 """
 
 import asyncio
@@ -17,8 +14,7 @@ class DriveTimeout(Exception):
 
 
 def call_with_timeout(fn, *args, timeout: float, what: str = ""):
-    """``fn(*args)``, or :class:`DriveTimeout` after ``timeout`` seconds.
-    For code already running in a background thread."""
+    """fn(*args), or DriveTimeout after `timeout` seconds. For code already off the UI thread."""
     box: dict = {}
     finished = threading.Event()
 
@@ -39,12 +35,10 @@ def call_with_timeout(fn, *args, timeout: float, what: str = ""):
 
 
 def parallel_map(fn, items, workers: int = 4) -> list:
-    """``[fn(item) for item in items]``, several at a time, results in order.
+    """[fn(item) for item in items], a few at a time, results in order.
 
-    For reading a joint's photos: Drive fetches them together instead of
-    one after another. Workers are daemon threads, like everything here.
-    ``fn`` should handle its own errors; one that escapes is raised once
-    all items are done.
+    Used for a joint's photos so Drive fetches them together. `fn` should
+    handle its own errors; one that escapes is raised after everything finishes.
     """
     items = list(items)
     results: list = [None] * len(items)
@@ -76,7 +70,7 @@ def parallel_map(fn, items, workers: int = 4) -> list:
 
 
 async def run_with_timeout(fn, *args, timeout: float, what: str = ""):
-    """``await``-able :func:`call_with_timeout`, for the app's event loop."""
+    """Async call_with_timeout, for the app's event loop."""
     loop = asyncio.get_running_loop()
     future = loop.create_future()
 

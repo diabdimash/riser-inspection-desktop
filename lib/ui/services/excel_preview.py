@@ -1,9 +1,6 @@
-"""Excel preview — read back the per-component condition + notes from
-generated sheets and return them as plain dict rows.
+"""Read condition and notes back from the generated sheets as plain rows.
 
-Used by views that want a quick summary of what's in the generated
-xlsx files without doing a full grid render. The grid render lives in
-``widgets.xlsx_grid`` — that's the visual one. This is the data one.
+For the full grid view see widgets.xlsx_grid.
 """
 
 import logging
@@ -16,25 +13,14 @@ logger = logging.getLogger(__name__)
 
 
 def get_excel_preview(out_dir: Path, short: str, model: str) -> List[dict]:
-    """Read generated Excel sheets in ``out_dir`` for joint ``short``
-    and return preview rows: ``[{sheet, component, condition, notes}, …]``.
+    """Return [{sheet, component, condition, notes}] from the BOX/PIN/MAIN_TUBE sheets.
 
-    Looks at three filenames per joint: ``BOX_<short>.xlsx``,
-    ``PIN_<short>.xlsx``, ``MAIN_TUBE_<short>.xlsx``. For each existing
-    file it walks the components defined in the riser model's
-    ``sheet_configs`` and reads the ``overall`` (or ``condition``) and
-    ``notes`` cells.
-
-    Notes get truncated to 80 chars to stay tidy in summary tables.
-    Returns ``[]`` when ``out_dir`` doesn't exist or no sheets are
-    present — never raises.
+    Notes are cut to 80 chars. Returns [] if there's nothing to read; never raises.
     """
     if not out_dir.exists():
         return []
 
-    # Resolved once for all three sheets. An unknown or half-registered
-    # model yields no preview rather than raising — this function is
-    # documented as never raising.
+    # bad model name: no preview, don't raise
     try:
         riser_model = get_riser_model(model)
     except Exception:

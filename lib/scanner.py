@@ -1,22 +1,12 @@
-"""Scan the project folder for new joint folders ready to process.
+"""Finds joint folders in the synced Drive project folder.
 
-The Google Drive desktop app syncs the shared Drive folder to a local
-path. This module scans that folder for joint subfolders containing
-exactly 4 image files, and identifies which ones are new (not yet
-processed according to the tracker).
-
-Drive folder structure:
     project_root/
         _config.xlsx
-        101/              ← joint folder (name = short joint number)
-            P001.JPG      ← 4 photos, any filenames
-            P002.JPG
-            P003.JPG
-            P004.JPG
-        102/
+        101/          <- one folder per joint, named by short number
+            P001.JPG  <- 4 photos, any names
             ...
-        _output/          ← system writes here (ignored during scan)
-        _reports/         ← reports go here (ignored during scan)
+        _output/      <- ours, skipped
+        _reports/     <- skipped
 """
 
 from dataclasses import dataclass, field
@@ -25,18 +15,16 @@ from typing import List, Optional
 import os
 
 
-# Folders to skip during scanning
 _SKIP_FOLDERS = {"_output", "_reports", "_config", "__pycache__", ".git"}
 
-# Recognized image extensions
 _IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif"}
 
 
 @dataclass
 class JointFolder:
-    """A joint folder found during scanning."""
-    short_number: str               # folder name = short joint number
-    folder_path: Path               # full path to the folder
+    """One joint folder on disk."""
+    short_number: str               # the folder name
+    folder_path: Path
     photo_paths: List[Path] = field(default_factory=list)
 
     @property
@@ -45,7 +33,7 @@ class JointFolder:
 
     @property
     def is_complete(self) -> bool:
-        """A joint is complete when it has exactly 4 photos."""
+        """Exactly 4 photos."""
         return self.photo_count == 4
 
     @property
@@ -60,19 +48,10 @@ class JointFolder:
 
 
 def list_joint_folder_names(project_root: Path) -> List[str]:
-    """Cheap discovery: the names of immediate joint folders under the
-    project root, from a SINGLE directory listing — no per-folder file
-    walk, no photo counting.
+    """Joint folder names from one listing of the root, without opening any folder.
 
-    This is the part of scanning that's safe to do on Google Drive: one
-    listing of the root (already materialised because the project was
-    just loaded). The expensive, stall-prone part — opening each joint
-    folder and counting its photos — is deliberately NOT done here; those
-    counts come from the status cache (warmed by AppState.prime), so the
-    review tab can show every folder on disk without walking each one on
-    the UI thread.
-
-    Returns ``[]`` for a missing root; never raises.
+    Opening every joint folder on Drive can stall the UI thread, so photo counts
+    come from the status cache instead. Returns [] if the root is missing.
     """
     try:
         entries = list(os.scandir(Path(project_root)))
@@ -93,11 +72,7 @@ def list_joint_folder_names(project_root: Path) -> List[str]:
 
 
 def scan_project_folder(project_root: Path) -> List[JointFolder]:
-    """Scan the project root for joint folders.
-
-    Returns all folders (complete and incomplete) sorted by folder name.
-    Skips system folders (_output, _reports, etc.).
-    """
+    """Every joint folder, complete or not, sorted by name."""
     project_root = Path(project_root).resolve()
     if not project_root.is_dir():
         return []
@@ -111,7 +86,6 @@ def scan_project_folder(project_root: Path) -> List[JointFolder]:
         if item.name.lower() in _SKIP_FOLDERS:
             continue
 
-        # Collect image files in this folder
         photos = sorted([
             f for f in item.iterdir()
             if f.is_file() and f.suffix.lower() in _IMAGE_EXTENSIONS
@@ -128,14 +102,7 @@ def scan_project_folder(project_root: Path) -> List[JointFolder]:
 
 def find_ready_joints(project_root: Path,
                       processed: Optional[set] = None) -> List[JointFolder]:
-    """Find joint folders with exactly 4 photos that haven't been processed yet.
-
-    Arguments:
-        project_root: path to the project folder
-        processed: set of short joint numbers already processed (from tracker)
-
-    Returns only complete (4-photo) unprocessed joints.
-    """
+    """Joints with all 4 photos whose short number isn't in `processed`."""
     processed = processed or set()
     all_joints = scan_project_folder(project_root)
     return [
@@ -146,18 +113,7 @@ def find_ready_joints(project_root: Path,
 
 def scan_summary(project_root: Path,
                  processed: Optional[set] = None) -> dict:
-    """Get a summary of the project folder state.
-
-    Returns:
-        {
-            "total_folders": int,
-            "ready": int,           # 4 photos, not yet processed
-            "incomplete": int,      # fewer than 4 photos
-            "processed": int,       # already done
-            "extra": int,           # more than 4 photos
-            "joints": [JointFolder, ...],
-        }
-    """
+    """Counts of ready / incomplete / processed / extra-photo joints, plus the lists."""
     processed = processed or set()
     all_joints = scan_project_folder(project_root)
 

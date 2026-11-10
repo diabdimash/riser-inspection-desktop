@@ -1,36 +1,9 @@
-"""Build a Merit saveInspection payload from our FillResult data.
+"""Builds the saveInspection payload: Merit's getNewInspection template with our values filled in.
 
-The payload is the template from getNewInspection with our extraction
-data overlaid. We send it back EXACTLY as Merit gave it to us, wrapped
-in {"data": {"inspection": {...}}}, with nulls preserved.
-
-Usage:
-    template = client.create_inspection(riser_id, "standard")
-    payload = build_merit_payload(
-        template,
-        box_fill, pin_fill, mt_fill,
-        box_config, pin_config, mt_config,
-        expected_model="FTH",
-        expected_inspection_kind="standard",
-    )
-    client.save_inspection(payload)
-
-Zone names:
-    Inspector and software side we use A/B/C/D uniformly across HMF
-    and FT-H. Merit's FT-H Annual JSON for Box-side line components
-    uses A/B1/B2/C on wall fields and A/B/C1/C2 on surface-finish
-    fields. The translation is applied here, only at the last step
-    before sending. HMF and FT-H Pin both omit the map and the code
-    falls back to identity (A→A, B→B, C→C), preserving the original
-    HMF behavior byte-for-byte.
-
-Validation:
-    Before filling, we verify the template's riserType matches the
-    project's expected model (HMF→0, FTH→2) and that the template's
-    inspection type matches what we asked for (standard/annual=2).
-    Mismatches raise MeritPayloadError before any data is written,
-    so a misconfigured riser in Merit is caught early rather than
-    silently producing a malformed payload.
+We keep the template's structure and nulls as Merit gave them. Zone names
+get translated here only (FT-H Box uses A/B1/B2/C and A/B/C1/C2 in Merit).
+We also check the riser type and inspection type first, so a riser tagged
+with the wrong model in Merit fails before anything is sent.
 """
 
 import copy
@@ -43,29 +16,27 @@ logger = logging.getLogger(__name__)
 MERIT_DATE_TZ = timezone(timedelta(hours=-5))
 
 def _today_midnight_epoch() -> int:
-    """Epoch SECONDS for midnight of today in Merit's reference timezone."""
+    """Today's midnight in Merit's timezone, in epoch seconds (not ms)."""
     now = datetime.now(MERIT_DATE_TZ)
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     return int(midnight.timestamp())
 
-# Our riser model → Merit's riserType enum value.
-# Reference: merton.data.risers.RiserType (view_inspectionedit.js).
+# our model -> Merit's riserType (merton.data.risers.RiserType in view_inspectionedit.js)
 RISER_TYPE_FOR_MODEL = {
     "HMF": 0,   # FLANGE
     "FTH": 2,   # FT-H
 }
 
-# Inspection kind → Merit's inspection type enum value.
-# Reference: merton.data.inspections.InspectionTypes (view_inspectionedit.js).
+# inspection kind -> Merit's InspectionTypes value (same JS file)
 INSPECTION_TYPE_FOR_KIND = {
-    "standard": 2,  # Annual (canonical)
+    "standard": 2,  # Annual
     "annual":   2,  # synonym
     "major":    1,
     "adhoc":    3,
     "ad_hoc":   3,  # synonym
 }
 
-# Our component codes → Merit subComponent keys
+# our component codes -> Merit subComponent keys
 SIDE_COMPONENT_MAP = {
     "C":  "chokeLine",
     "K":  "killLine",
@@ -82,9 +53,8 @@ MT_COMPONENT_MAP = {
     "EC": "wall",
 }
 
-# Our internal sub-field key → path inside the Merit subComponent dict.
-# Annual inspections write the pre-repair readings only; post-repair
-# fields are filled by inspectors after work is done (out of scope).
+# our sub-field key -> path in the Merit subComponent. Pre-repair only,
+# inspectors fill post-repair themselves after the work.
 SUBFIELD_MAP = {
     "wall":     ("preRepair",),
     "sg_pit":   ("preRepairSurfaceFinish", "pitting"),
@@ -97,13 +67,7 @@ SUBFIELD_MAP = {
 
 
 class MeritPayloadError(ValueError):
-    """Raised when the Merit template doesn't match caller expectations.
-
-    Typical causes: the riser record in Merit has the wrong riserType
-    (e.g. tagged HMF but project says FT-H), or the inspection
-    template returned by getNewInspection has a type other than what
-    we requested.
-    """
+    """Merit's template doesn't match what we expected (wrong riserType or inspection type)."""
     pass
 
 
@@ -118,27 +82,11 @@ def build_merit_payload(
     expected_inspection_kind: str = "standard",
     inspection_date_epoch: Optional[int] = None,
 ) -> Dict:
-    """Build a complete saveInspection payload.
+    """Fill Merit's getNewInspection template with our values and return it.
 
-    Takes the blank template from getNewInspection, overlays our data,
-    and returns it UNCHANGED in structure. No null sanitization, no
-    field additions, no unwrapping. Merit gets back exactly what it gave
-    us, plus our values.
-
-    Args:
-        template: the dict returned by getNewInspection.
-        box_fill, pin_fill, mt_fill: FillResult-like objects.
-        box_config, pin_config, mt_config: our sheet_config dicts.
-        expected_model: project's riser model. "HMF" or "FTH". Required
-            keyword argument — the whole point of having the parameter
-            is to cross-check the model against the Merit template, so
-            we don't accept a silent default that would skip the check.
-        expected_inspection_kind: "standard" / "annual" / "major" /
-            "adhoc". Must match the inspection type returned by Merit.
-
-    Raises:
-        MeritPayloadError: if template's riserType or inspection type
-            disagrees with expected_model / expected_inspection_kind.
+    expected_model has no default because it's there to be checked against
+    the template. Raises MeritPayloadError if the riser type or inspection
+    type doesn't match.
     """
     if not expected_model:
         raise MeritPayloadError(
@@ -147,9 +95,7 @@ def build_merit_payload(
         )
     payload = copy.deepcopy(template)
 
-    # The template from getNewInspection returns {"data": {...}, "success": true}.
-    # saveInspection only wants {"data": {"inspection": {...}}}.
-    # Strip any extra top-level keys.
+    # saveInspection only wants {"data": ...}, drop "success" and the rest
     for extra_key in list(payload.keys()):
         if extra_key != "data":
             del payload[extra_key]
@@ -159,11 +105,7 @@ def build_merit_payload(
     if not inspection:
         raise MeritPayloadError("Template has no data.inspection")
 
-    # ─────────────────────────────────────────────────────────────
-    # Validate: template's riser type matches our project model.
-    # Catches Merit-side data errors (riser tagged wrong model) before
-    # we generate a payload that wouldn't store correctly.
-    # ─────────────────────────────────────────────────────────────
+    # catch a riser tagged with the wrong model in Merit
     expected_riser_type = RISER_TYPE_FOR_MODEL.get(expected_model)
     if expected_riser_type is None:
         raise MeritPayloadError(
@@ -182,9 +124,7 @@ def build_merit_payload(
             f"Check the riser record in Merit before uploading."
         )
 
-    # ─────────────────────────────────────────────────────────────
-    # Validate: template's inspection type matches what we asked for.
-    # ─────────────────────────────────────────────────────────────
+    # and that we got the inspection type we asked for
     expected_insp_type = INSPECTION_TYPE_FOR_KIND.get(expected_inspection_kind)
     if expected_insp_type is None:
         raise MeritPayloadError(
@@ -205,24 +145,20 @@ def build_merit_payload(
             f"(type {expected_insp_type})."
         )
 
-    # ─────────────────────────────────────────────────────────────
-    # Reshape the inspection envelope so saveInspection accepts it.
-    # ─────────────────────────────────────────────────────────────
+    # tweak the envelope the way Merit's own JS does before saving
     components = inspection.get("components")
     if not components:
         raise MeritPayloadError("Template has no components")
 
-    # Ensure action is set (template doesn't include it, JS adds it)
+    # the template has no action, the JS adds it
     if not inspection.get("action"):
         inspection["action"] = "create"
 
-    # type: template returns {"id": 2, "name": "Annual"}, save expects
-    # just the id integer (JS does: type: _data.inspection.type.id).
+    # template gives {"id": 2, "name": "Annual"}, save wants just the id
     if isinstance(inspection.get("type"), dict):
         inspection["type"] = inspection["type"].get("id", expected_insp_type)
 
-    # isNew: template includes it, save doesn't accept it
-    # (JS never includes isNew in the post data)
+    # save rejects isNew
     inspection.pop("isNew", None)
 
     inspection["dateCreated"] = (
@@ -230,9 +166,7 @@ def build_merit_payload(
         if inspection_date_epoch is not None
         else _today_midnight_epoch()
     )
-    # ─────────────────────────────────────────────────────────────
-    # Fill the side and MT subComponents.
-    # ─────────────────────────────────────────────────────────────
+    # fill Box, Pin and Main Tube
     if box_fill and box_config:
         box_sub = _get_sub_components(components, "box")
         if box_sub:
@@ -314,19 +248,9 @@ def _set_notes(merit_sub, comp_data, cell_values):
 
 
 def _set_zone_fields(merit_sub, comp_data, cell_values, config):
-    """Write pre-repair zone readings to the Merit subComponent.
+    """Write pre-repair zone readings, renaming zones via config["merit_zone_maps"].
 
-    Translates our internal zone names (A/B/C/D) to the Merit-side
-    zone names defined per-subfield in ``config["merit_zone_maps"]``.
-
-    For HMF risers and FT-H Pin, the map is absent and
-    ``zone_map.get(our_zone, our_zone)`` falls back to identity
-    (A→A, B→B, C→C) — preserving exact HMF behavior.
-
-    For FT-H Box, e.g. our wall "B" → Merit's "B1", our wall "C" →
-    Merit's "B2", our wall "D" → Merit's "C". Surface-finish fields
-    (sg_pit, sg_scor): our "C" → Merit's "C1", our "D" → Merit's
-    "C2".
+    Only FT-H Box has a map (wall B -> B1, finish C -> C1 etc.). Without one, names stay as they are.
     """
     zone_maps = config.get("merit_zone_maps", {})
 
@@ -345,7 +269,6 @@ def _set_zone_fields(merit_sub, comp_data, cell_values, config):
         if target is None:
             continue
 
-        # Per-subfield zone name map. Empty for HMF & FT-H Pin → identity.
         zone_map = zone_maps.get(our_key, {})
 
         for our_zone, cell in zone_dict.items():
@@ -378,5 +301,5 @@ def _to_str(value) -> str:
 
 
 def _riser_type_name(riser_type) -> str:
-    """Human-readable name for a Merit riserType enum value."""
+    """Readable name for a Merit riserType."""
     return {0: "FLANGE/HMF", 1: "MR6", 2: "FT-H"}.get(riser_type, "unknown")

@@ -1,6 +1,4 @@
-"""Excel grid preview CSS — sheet tab strip, faux Excel grid table
-(column letter row, row number column, merged cells, font / fill /
-border styling driven by inline styles from xlsx_grid widget)."""
+"""Sheet preview CSS: tab strip and the Excel-style grid from xlsx_grid."""
 
 CSS = r"""
 .sheet-tabs-bar {

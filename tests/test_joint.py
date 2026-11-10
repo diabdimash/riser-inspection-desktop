@@ -1,12 +1,4 @@
-"""Tests for ``lib.joint.process_joint`` — the UI-free sheet-generation core.
-
-These write real xlsx files (from the repo's templates) into pytest's
-``tmp_path``. No UI, no ``state`` object, no network.
-
-The last test is the payoff of candidates 2 and 3 together: canned model
-text goes in through the vision interface and finished spreadsheets come out on
-disk, with nothing mocked but the model itself.
-"""
+"""Tests for lib.joint.process_joint. Writes real sheets from the templates into tmp_path."""
 
 import json
 
@@ -44,9 +36,7 @@ def _extraction(photo_type, findings):
     )
 
 
-# ---------------------------------------------------------------------------
-# 1. BOX + PIN extractions produce both sheets.
-# ---------------------------------------------------------------------------
+# BOX + PIN give both sheets
 
 def test_box_and_pin_sheets_are_written(tmp_path):
     ex_map = {
@@ -65,13 +55,7 @@ def test_box_and_pin_sheets_are_written(tmp_path):
         assert result.fills_by_type()[written.sheet_type] is written.fill
 
 
-# ---------------------------------------------------------------------------
-# 2. RH BOX findings are merged into the BOX sheet's fill.
-#
-#    RH is exempt from the unmentioned-component rule, so a BOX-only fill
-#    leaves the RH row empty. Supplying an RH BOX extraction must populate
-#    it — this is the merge rule that had drifted between copies.
-# ---------------------------------------------------------------------------
+# RH BOX findings go into the BOX sheet. Without them the RH row stays empty.
 
 def test_rh_box_is_merged_into_box_fill(tmp_path):
     box_only = process_joint(
@@ -89,16 +73,13 @@ def test_rh_box_is_merged_into_box_fill(tmp_path):
     box_cells = box_only.fills_by_type()["BOX"].cell_values
     merged_cells = with_rh.fills_by_type()["BOX"].cell_values
 
-    # The RH row (overall D8 / notes D9 on the HMF Box sheet) is only
-    # filled once RH findings are merged in.
+    # RH row on the HMF Box sheet: D8 overall, D9 notes
     assert "D8" not in box_cells
     assert "D8" in merged_cells
     assert merged_cells["D8"] == 4
 
 
-# ---------------------------------------------------------------------------
-# 3. MAIN_TUBE is generated from the RH extractions.
-# ---------------------------------------------------------------------------
+# MAIN_TUBE comes from the RH extractions
 
 def test_maintube_generated_from_rh_extractions(tmp_path):
     ex_map = {
@@ -113,9 +94,7 @@ def test_maintube_generated_from_rh_extractions(tmp_path):
     assert (tmp_path / f"MAIN_TUBE_{SHORT}.xlsx").exists()
 
 
-# ---------------------------------------------------------------------------
-# 4. Partial success: one sheet failing doesn't stop the others.
-# ---------------------------------------------------------------------------
+# One sheet failing doesn't stop the others
 
 def test_one_failing_sheet_does_not_stop_the_others(tmp_path, monkeypatch):
     import lib.joint as joint_mod
@@ -135,19 +114,14 @@ def test_one_failing_sheet_does_not_stop_the_others(tmp_path, monkeypatch):
     }
     result = process_joint(ex_map, MODEL, tmp_path, SHORT)
 
-    # PIN still written; BOX reported as an error rather than raising.
+    # PIN still written, BOX reported as an error
     assert result.filenames() == [f"PIN_{SHORT}.xlsx"]
     assert len(result.errors) == 1
     assert result.errors[0].startswith("BOX: ")
     assert "boom" in result.errors[0]
 
 
-# ---------------------------------------------------------------------------
-# 4b. An unknown riser model is reported, not silently ignored.
-#
-#     Previously this produced no sheets and no explanation, because each
-#     get_config() returned None and every branch was skipped.
-# ---------------------------------------------------------------------------
+# An unknown riser model is reported as an error
 
 def test_unknown_riser_model_is_reported(tmp_path):
     ex_map = {"BOX": _extraction("BOX", [_finding("K", 3)])}
@@ -157,19 +131,14 @@ def test_unknown_riser_model_is_reported(tmp_path):
     assert result.written == []
     assert len(result.errors) == 1
     assert result.errors[0].startswith("Riser model: ")
-    # The message names what was asked for and what is available.
+    # says what was asked for and what exists
     assert "NOT-A-MODEL" in result.errors[0] or "NOTAMODEL" in result.errors[0]
     assert "HMF" in result.errors[0]
-    # No stray files written.
+    # nothing written
     assert list(tmp_path.glob("*.xlsx")) == []
 
 
-# ---------------------------------------------------------------------------
-# 5. Composition: canned model text -> vision interface -> extraction -> sheets.
-#
-#    The whole path from "what the model said" to "xlsx on disk", with only
-#    the model itself faked.
-# ---------------------------------------------------------------------------
+# Whole path, model reply to sheets on disk, with only the model faked
 
 def test_full_pipeline_from_canned_model_text_to_xlsx(tmp_path):
     box_json = json.dumps({
@@ -196,7 +165,7 @@ def test_full_pipeline_from_canned_model_text_to_xlsx(tmp_path):
         "warnings": [],
     })
 
-    # One fake, two queued responses — one per photo.
+    # one reply per photo
     fake = FakeVisionExtractor([box_json, pin_json])
     img = Image.new("RGB", (8, 8))
 
@@ -214,5 +183,5 @@ def test_full_pipeline_from_canned_model_text_to_xlsx(tmp_path):
     for written in result.written:
         assert written.path.exists()
         assert written.path.stat().st_size > 0
-    # Both canned responses were consumed through the interface.
+    # both replies used
     assert len(fake.calls) == 2

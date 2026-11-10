@@ -1,20 +1,4 @@
-"""Report writing service — generate the daily Excel report.
-
-The Excel file has two sheets:
-
-* **Summary**  — project header, key metrics block (joint counts,
-  cond 4/5 totals), and a FINDINGS BY JOINT block with merged Joint
-  cells per group, all on one page so the report reads top-to-bottom.
-
-* **Joints**   — per-joint roll-up: short number, serial, status,
-  generated sheets count, worst condition seen.
-
-Returns the path to the written file, or ``None`` if there's nothing
-worth reporting on (no joints with output yet).
-
-Pure operation: takes ``AppState``, mutates the filesystem under
-``project.reports_dir``, returns the resulting Path. No NiceGUI imports.
-"""
+"""Write the daily Excel report into project.reports_dir."""
 
 import logging
 from datetime import datetime
@@ -31,25 +15,18 @@ logger = logging.getLogger(__name__)
 
 
 def write_excel_report(state: AppState) -> Optional[Path]:
-    """Generate an .xlsx daily report.
+    """Write the daily report and return its path, or None if there's nothing to report.
 
-    Sheets:
-      1. Summary  — project header, key metrics, and findings grouped
-                    by joint (with merged Joint cells per group) all
-                    on one page so the report reads top-to-bottom
-      2. Joints   — per-joint roll-up: photos received, pin/box side
-                    state + inspector per side, plain-English status,
-                    worst condition, sheets, upload state
-
-    Returns the path to the written file, or None if there's nothing
-    worth reporting on (no joints with output yet)."""
+    Summary sheet: project, metrics and findings by joint. Joints sheet:
+    one row per joint with side progress, status and worst condition.
+    """
     if not state.project:
         return None
 
     proj = state.project
     findings_by_joint = collect_all_findings(state)
     joint_rows = collect_joints(state)
-    alerts = collect_alerts(state)  # for cond 4/5 counts in the metrics block
+    alerts = collect_alerts(state)  # for the cond 4/5 counts
 
     if not joint_rows and not findings_by_joint:
         return None
@@ -65,7 +42,7 @@ def write_excel_report(state: AppState) -> Optional[Path]:
 
     wb = openpyxl.Workbook()
 
-    # ---------- Shared styles ----------
+    # --- Styles ---
     title_font   = Font(name="Calibri", size=16, bold=True, color="0F172A")
     section_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
     section_fill = PatternFill("solid", fgColor="0F172A")
@@ -92,10 +69,10 @@ def write_excel_report(state: AppState) -> Optional[Path]:
     cond5_fill = PatternFill("solid", fgColor="FEF2F2")
     cond0_fill = PatternFill("solid", fgColor="F1F5F9")
 
-    NCOLS = 5  # the findings table is 5 cols wide; section bars span all 5
+    NCOLS = 5  # findings table width; section bars span it
 
     def _section_bar(ws, row, label):
-        """Write a dark band that visually separates sections."""
+        """Dark band between sections."""
         ws.merge_cells(start_row=row, end_row=row,
                        start_column=1, end_column=NCOLS)
         c = ws.cell(row=row, column=1, value=label)
@@ -108,13 +85,10 @@ def write_excel_report(state: AppState) -> Optional[Path]:
         for i, w in enumerate(widths, 1):
             ws.column_dimensions[get_column_letter(i)].width = w
 
-    # ===========================================================
-    # Sheet 1: Summary (project header + metrics + findings)
-    # ===========================================================
+    # --- Sheet 1: Summary ---
     ws1 = wb.active
     ws1.title = "Summary"
 
-    # ---- Title row ----
     ws1.merge_cells(start_row=1, end_row=1, start_column=1, end_column=NCOLS)
     title_cell = ws1.cell(row=1, column=1,
                           value="Daily Inspection Report")
@@ -129,7 +103,6 @@ def write_excel_report(state: AppState) -> Optional[Path]:
                           italic=True)
     date_cell.alignment = Alignment(horizontal="left", vertical="center")
 
-    # ---- Project info section ----
     row = 4
     _section_bar(ws1, row, "  PROJECT")
     row += 1
@@ -144,14 +117,12 @@ def write_excel_report(state: AppState) -> Optional[Path]:
     for k, v in project_info:
         ws1.cell(row=row, column=1, value=k).font = label_font
         ws1.cell(row=row, column=1).alignment = label_align
-        # Span the value across cols 2..NCOLS for breathing room
         ws1.merge_cells(start_row=row, end_row=row,
                         start_column=2, end_column=NCOLS)
         vc = ws1.cell(row=row, column=2, value=v)
         vc.alignment = value_align
         row += 1
 
-    # ---- Key metrics section ----
     row += 1
     _section_bar(ws1, row, "  KEY METRICS")
     row += 1
@@ -182,12 +153,10 @@ def write_excel_report(state: AppState) -> Optional[Path]:
             vc.number_format = "#,##0"
         row += 1
 
-    # ---- Findings by Joint section ----
     row += 1
     _section_bar(ws1, row, "  FINDINGS BY JOINT")
     row += 1
 
-    # Column header row
     headers = ["Joint", "Component", "Cond", "Note", "Source photo"]
     for col_idx, h in enumerate(headers, 1):
         c = ws1.cell(row=row, column=col_idx, value=h)
@@ -197,7 +166,7 @@ def write_excel_report(state: AppState) -> Optional[Path]:
         c.border = cell_border
     row += 1
 
-    # Body rows — group by joint with merged Joint cell per section
+    # one merged Joint cell per joint's group of rows
     current_joint = None
     joint_start_row = None
 
@@ -248,7 +217,6 @@ def write_excel_report(state: AppState) -> Optional[Path]:
     _close_joint_merge(ws1, current_joint, joint_start_row, row - 1)
 
     if not findings_by_joint:
-        # No findings — leave a blank "(no findings)" row
         ws1.merge_cells(start_row=row, end_row=row,
                         start_column=1, end_column=NCOLS)
         c = ws1.cell(row=row, column=1, value="(no findings)")
@@ -257,11 +225,8 @@ def write_excel_report(state: AppState) -> Optional[Path]:
 
     _set_widths(ws1, [12, 26, 8, 60, 28])
 
-    # ===========================================================
-    # Sheet 2: Joints (per-joint roll-up)
-    # ===========================================================
-    # Plain-English status labels — the internal keys ("generated",
-    # "not_started", …) mean nothing to a reader, so translate them.
+    # --- Sheet 2: Joints ---
+    # readable labels instead of the internal status keys
     report_status = {
         "uploaded":    "Uploaded to Merit",
         "generated":   "Sheets generated",
@@ -297,8 +262,7 @@ def write_excel_report(state: AppState) -> Optional[Path]:
     BOX_SIDE = ("BOX", "RH BOX")
 
     def _side_cell(present_set, side_types, who):
-        """(text, fill, font) for a side: Complete / N of 2 / Not received,
-        suffixed with the inspector(s) who did that side."""
+        """(text, fill, font) for a side, with the side's inspectors after the text."""
         have = sum(1 for t in side_types if t in present_set)
         suffix = (" · " + ", ".join(who)) if who else ""
         if have == len(side_types):
@@ -310,7 +274,6 @@ def write_excel_report(state: AppState) -> Optional[Path]:
     ws2 = wb.create_sheet("Joints")
     JCOLS = 9
 
-    # Title band
     ws2.merge_cells(start_row=1, end_row=1, start_column=1, end_column=JCOLS)
     tc = ws2.cell(row=1, column=1, value="Joints — Daily Status")
     tc.font = title_font
@@ -369,7 +332,7 @@ def write_excel_report(state: AppState) -> Optional[Path]:
                 c.fill = fill
             if font:
                 c.font = font
-        # Worst-condition emphasis (4 = amber, 5+ = red).
+        # worst condition: 4 amber, 5+ red
         if isinstance(worst, int) and worst >= 5:
             wc = ws2.cell(row=r, column=7)
             wc.fill = cond5_fill
@@ -393,7 +356,7 @@ def write_excel_report(state: AppState) -> Optional[Path]:
         nc.alignment = Alignment(horizontal="center", vertical="center")
         nc.font = Font(italic=True, color="94A3B8")
 
-    # Legend note under the table.
+    # legend under the table
     legend_row = last_row + 2
     ws2.merge_cells(start_row=legend_row, end_row=legend_row,
                     start_column=1, end_column=JCOLS)

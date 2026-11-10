@@ -1,21 +1,11 @@
-"""Cell coordinates for the FT-H MAIN TUBE inspection sheet.
+"""Cell coordinates for the FT-H MAIN TUBE sheet (OPS-570-SF-1032 Rev 03).
 
-Same three-row structure as HMF Maintube:
-    RH  - Riser Hardware (Riser Clamps and Clamp Hardware)
-    BM  - Buoyancy Module/Shims (BM and RG both route here)
-    EC  - External Coating (Entire Joint Condition)
-
-Sheet labels differ from HMF ("Buoyancy Module/Shims" vs "Buoyancy Module")
-but the routing logic treats them identically. Shims aren't a separate
-inspection target — they're included within the BM row's findings.
-
-Coordinates verified against FT-H_Maintube_Annual_Inspection_Sheet.xlsx
-(Doc OPS-570-SF-1032 Rev 03).
+Same RH / BM / EC rows as HMF. BM and RG both go to BM; shims are part of the BM row.
 """
 
 CONFIG = {
     "model":         "FTH",
-    "side":          "MainTube",   # not Pin or Box; this is the third sheet
+    "side":          "MainTube",
     "template_file": "FTH_MAIN.xlsx",
     "sheet_name":    "MAIN TUBE",
 

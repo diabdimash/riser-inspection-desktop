@@ -1,30 +1,16 @@
 
 
-"""HMF ModelSpec — Flange-style riser joints.
+"""HMF spec (flange-style joints), per the v0.8 HMF Notation Standard.
 
-Mirrors the v0.8 HMF Notation Standard. This is the model the system
-was originally built for; HMF-specific values live here and universal
-notation values come from ``shared.py``.
-
-Inheritance pattern
-~~~~~~~~~~~~~~~~~~~
-HMF uses the BASE_* values from shared.py directly — it doesn't add
-to or restrict them. Other models (FT-H, future MR6) layer their own
-additions on top.
-
-The corresponding spec for FT-H lives in models/fth.py.
+Uses the BASE_* values from shared.py unchanged.
 """
 
 from . import shared
 from .base import ModelSpec
 
 
-# ---------------------------------------------------------------------
-# Vision prompt — HMF
-# ---------------------------------------------------------------------
-# Lifted from extraction.py's original NOTATION_REFERENCE + EXTRACTION_PROMPT
-# verbatim. When this prompt is refined (clarifications, new misread
-# patterns, etc.), edit it here — extraction.py reads it via spec.vision_prompt.
+# --- Vision prompt (HMF) ---
+# edit the prompt here, extraction.py reads it via spec.vision_prompt
 
 _HMF_NOTATION_REFERENCE = """
 PHOTO TYPES:
@@ -281,38 +267,25 @@ OUTPUT:
 """
 
 
-# ---------------------------------------------------------------------
-# Component vocabulary — HMF uses the shared base unchanged
-# ---------------------------------------------------------------------
-#
-# HMF doesn't add or remove anything from BASE_COMPONENTS or
-# BASE_COMPONENT_ALIASES. The references below exist as named
-# attributes so callers that imported _HMF_COMPONENTS by name (none in
-# the current codebase, but external scripts might) continue to work.
+# --- Components (shared base as-is, names kept in case old scripts import them) ---
 
 _HMF_COMPONENTS = shared.BASE_COMPONENTS
 _HMF_COMPONENT_ALIASES = shared.BASE_COMPONENT_ALIASES
 
 
-# ---------------------------------------------------------------------
-# Damage codes and names — from shared
-# ---------------------------------------------------------------------
+# --- Damage codes ---
 
 _HMF_DAMAGE_CODES = shared.DAMAGE_CODES
 _HMF_DAMAGE_NAMES = shared.DAMAGE_NAMES
 
 
-# ---------------------------------------------------------------------
-# Location qualifiers — from shared
-# ---------------------------------------------------------------------
+# --- Location qualifiers ---
 
 _HMF_LOCATION_QUALIFIERS = shared.BASE_LOCATION_QUALIFIERS
 _HMF_LOCATION_NAMES = shared.BASE_LOCATION_NAMES
 
 
-# ---------------------------------------------------------------------
-# Build the spec
-# ---------------------------------------------------------------------
+# --- The spec ---
 
 SPEC = ModelSpec(
     name="HMF",
@@ -326,23 +299,17 @@ SPEC = ModelSpec(
     location_qualifiers=_HMF_LOCATION_QUALIFIERS,
     location_names=_HMF_LOCATION_NAMES,
 
-    # Universal physical-geometry truths from shared.py.
     box_only_locations=shared.BOX_ONLY_LOCATIONS_BASE,
-    pin_only_locations=frozenset(),                 # HMF has no Pin-only qualifiers
+    pin_only_locations=frozenset(),                 # none on HMF
     pin_only_damage=shared.PIN_ONLY_DAMAGE,
-    # HMF RH composition mirrors FT-H as of the v0.9 spec change: Box
-    # has Retaining Washer instead of Threaded Inserts; SL and ARK are
-    # Pin-side aggregations (ARK appears on both sides — it folds into
-    # RW on Box and into TI on Pin). See manual v0.9+ for details.
+    # same as FT-H since v0.9: Box has RW instead of TI, SL is Pin-only,
+    # ARK is on both sides (folds into RW on Box, TI on Pin)
     box_only_components=frozenset({"RW"}),
     pin_only_components=frozenset({"TI", "SL"}),
 
-    # Universal location/damage clamps from shared.py — HMF doesn't add any.
     location_zone_clamps=shared.BASE_LOCATION_ZONE_CLAMPS,
     damage_zone_clamps=shared.DAMAGE_ZONE_CLAMPS,
 
-    # Each model declares its own RH composition. HMF happens to use
-    # the BASE set today; FT-H or MR6 could differ.
     rh_subcomponents=shared.BASE_RH_SUBCOMPONENTS,
     rh_subcomponent_names=shared.BASE_RH_SUBCOMPONENT_NAMES,
     rh_whole_joint=shared.RH_WHOLE_JOINT,

@@ -4,20 +4,10 @@
 
 
 
-"""Condition alerts panel for the Reports tab.
+"""Condition 4 / 5 alerts panel for the Reports tab.
 
-Lists every condition-4 / condition-5 finding across all extracted
-joints. Each row carries an Open-photo button that opens the
-originating photo in a modal (wired via the ``window.__open_alert_photo``
-JS bridge — see ``handlers.py``).
-
-Three states:
-
-* ``alerts_panel(alerts)`` — list with rows; if the list is empty
-  it switches to a green "All clear" state ("Every extracted finding
-  is condition 3 or below").
-* ``alerts_panel_empty()`` — the "no project loaded" placeholder
-  shown before any project is opened.
+Each row's Open photo button goes through the window.__open_alert_photo
+bridge (see handlers.py).
 """
 
 from ...theme.icons import ICON_ALERT, ICON_CHECK, ICON_FILE_EMPTY, ICON_CAMERA
@@ -25,12 +15,7 @@ from ...theme import cond_badge
 
 
 def alerts_panel(alerts: list) -> str:
-    """Build the alert list panel.
-
-    ``alerts`` is a list of dicts produced by
-    :func:`services.collectors.collect_alerts`. Empty list → green
-    "all clear" state.
-    """
+    """Alert list from collect_alerts. An empty list shows the green "all clear" state."""
     if not alerts:
         return (
             '<div class="panel alert-panel-clear">'

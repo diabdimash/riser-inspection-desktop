@@ -1,22 +1,7 @@
-"""Inspector registry.
+"""Inspector initials -> full name, from inspectors.json.
 
-The inspectors.json file maps 2-3 letter paint-marker initials to the
-inspector's full name. Used by:
-
-- The extraction pipeline to resolve signatures into names for display
-  (e.g. HTML traces show "DA — Di Abdimash" rather than just "DA").
-- The UI inspector-selector to populate its dropdown with the active
-  roster.
-- The activity dashboard / reports to group inspections by inspector.
-
-Loaded lazily on first access and cached. Reload is supported via
-:func:`reload_registry` for the rare case where the registry file
-changes while the process is running (e.g. someone adds a new inspector
-to the JSON while a long-running batch is in progress).
-
-The registry deliberately stores inactive inspectors as well as active
-ones so historical data continues to resolve correctly. ``list_active``
-filters out inactive entries; ``lookup`` returns them regardless.
+Loaded on first use and cached. Inactive inspectors stay in the file so old
+signatures still resolve; list_active() skips them, lookup() doesn't.
 """
 
 from __future__ import annotations
@@ -28,26 +13,20 @@ from typing import Optional, NamedTuple
 
 logger = logging.getLogger(__name__)
 
-# Registry lives alongside this module.
 _REGISTRY_PATH = Path(__file__).parent / "inspectors.json"
 
-# Cached parsed registry. None until first access.
 _cache: Optional[dict] = None
 
 
 class Inspector(NamedTuple):
-    """Resolved inspector info — initials, full name, active flag."""
+    """Initials, full name and active flag."""
     initials: str
     name: str
     active: bool
 
 
 def _load() -> dict:
-    """Read the registry from disk and return the raw mapping.
-
-    Skips keys starting with underscore (those are JSON-level comments
-    or metadata, not real inspector entries).
-    """
+    """Read inspectors.json. Keys starting with _ are comments and get skipped."""
     if not _REGISTRY_PATH.exists():
         logger.warning(
             "Inspector registry not found at %s — proceeding with empty "
@@ -91,23 +70,13 @@ def _registry() -> dict:
 
 
 def reload_registry() -> None:
-    """Force a re-read of the registry from disk on next access.
-
-    Use this if the JSON file has been edited while the process is
-    running and you want the change picked up without a restart.
-    """
+    """Re-read the JSON on next access, e.g. after editing it while the app runs."""
     global _cache
     _cache = None
 
 
 def lookup(initials: str) -> Optional[Inspector]:
-    """Resolve initials to an Inspector record.
-
-    Case-insensitive — ``lookup("da")`` and ``lookup("DA")`` are
-    equivalent. Returns None if the initials aren't in the registry
-    (caller should preserve the raw initials in that case and emit a
-    "unknown inspector" warning).
-    """
+    """Case-insensitive lookup. None if unknown, the caller keeps the raw initials."""
     if not initials:
         return None
     key = initials.strip().upper()
@@ -118,11 +87,7 @@ def lookup(initials: str) -> Optional[Inspector]:
 
 
 def list_active() -> list[Inspector]:
-    """Return the active roster, sorted by initials for stable display.
-
-    Inactive entries are excluded — they remain in the registry only so
-    older inspections continue to resolve to the right name.
-    """
+    """Active inspectors, sorted by initials."""
     items = [
         Inspector(initials=k, name=v["name"], active=v["active"])
         for k, v in _registry().items()
@@ -132,11 +97,7 @@ def list_active() -> list[Inspector]:
 
 
 def list_all() -> list[Inspector]:
-    """Return every entry, active or not, sorted by initials.
-
-    Used by audit reports and trace rendering where we want to resolve
-    historical signatures even from inactive inspectors.
-    """
+    """Every inspector, inactive too, sorted by initials."""
     items = [
         Inspector(initials=k, name=v["name"], active=v["active"])
         for k, v in _registry().items()
@@ -145,15 +106,7 @@ def list_all() -> list[Inspector]:
 
 
 def display_name(initials: Optional[str]) -> str:
-    """Format initials for display.
-
-    - None or empty                 -> "(no signature)"
-    - Known initials (e.g. "DA")    -> "DA — Di Abdimash"
-    - Unknown initials (e.g. "XY")  -> "XY (unknown inspector)"
-
-    Use this anywhere the inspector identity needs to be shown to a
-    human reader (HTML traces, activity dashboard, batch reports).
-    """
+    """Initials plus full name for display, "XY (unknown inspector)", or "(no signature)"."""
     if not initials:
         return "(no signature)"
     insp = lookup(initials)

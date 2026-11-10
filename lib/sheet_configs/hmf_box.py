@@ -1,12 +1,6 @@
-"""Cell coordinates for the HMF Box inspection sheet template.
+"""Cell coordinates for the HMF Box sheet. SG has no zone C.
 
-Sub-field keys match HMF Notation Standard v0.5 sections 8.5-8.6:
-    wall, sg_pit, sg_scor  - line components (zone C does not exist on SG)
-    wall, isf_pit, isf_scor, ltp_pit, ltp_scor  - Main Tube
-
-These coordinates were verified by writing test markers into the actual
-template and confirming they appeared in the right visual positions.
-If the template layout ever changes, these need to be re-verified.
+Checked by writing markers into the real template. Recheck if the template changes.
 """
 
 CONFIG = {
@@ -16,8 +10,8 @@ CONFIG = {
     "sheet_name":    "BOX END",
 
     "meta": {
-        "serial":  "B5",   # Serial / Joint No. value cell (merged B5:K6)
-        "rfid":    "L5",   # RFID Tag No. value cell (merged L5:P6)
+        "serial":  "B5",   # merged B5:K6
+        "rfid":    "L5",   # merged L5:P6
     },
 
     "components": {

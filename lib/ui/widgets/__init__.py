@@ -1,26 +1,7 @@
-"""Widgets layer — reusable presentational HTML builders.
+"""Widgets: functions that take data and return HTML strings.
 
-A widget takes data, returns an HTML string. No state mutation, no
-NiceGUI elements, no event handlers — those belong to views.
-
-Modules:
-
-* ``photo_frame``      — empty/photo mock, counter, filmstrip thumbs
-* ``photo_info``       — info-pill bar (file / type / joint / RFID)
-* ``warn_strip``       — warning bullet list under the photo viewer
-* ``empty_states``     — standard "nothing to show" placeholders
-* ``findings_table``   — editable findings table (Review + Single)
-* ``findings_header``  — findings panel header pills
-* ``stepper``          — workflow step indicator
-* ``sheet_preview``    — sheet preview panel + xlsx tab strip
-* ``xlsx_grid``        — xlsx → HTML grid renderer
-* ``progress``         — progress bars and inline spinners
-
-Importing ``from lib.ui.widgets import X`` works for any of the
-re-exports below; the explicit module form
-(``from lib.ui.widgets.photo_frame import …``) also works and is
-preferred in views since it makes the dependency explicit at the
-import site.
+No NiceGUI elements, events or state changes here, that's the views' job.
+Views usually import from the module itself, e.g. widgets.photo_frame.
 """
 
 from .photo_frame import (

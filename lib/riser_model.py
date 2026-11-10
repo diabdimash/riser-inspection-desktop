@@ -1,52 +1,11 @@
-"""The riser model as one thing.
+"""One object per riser model (HMF, FT-H, ...): its spec, sheet configs and routing.
 
-A **riser model** is the physical joint type being inspected — HMF, FT-H,
-MR6. Everything the system needs to process a joint of that type is
-model-specific: the notation vocabulary and vision prompt, the Excel cell
-layout for each side, and the clause-routing matrices.
-
-Those three bodies of data live in three packages (``lib.models``,
-``lib.sheet_configs``, ``lib.sheet_configs.routing``) and that's fine —
-they're large and independently maintained. What was missing was a single
-entry point. Callers used to ask three separate registries, each of which
-re-normalised the model name with its own private copy of the same
-function, and nothing checked that the three agreed. A model registered in
-two of the three would fail at runtime, in whichever step was missing.
-
-:func:`get_riser_model` is that entry point. A :class:`RiserModel` cannot be
-constructed unless every required part is present, so a half-registered
-model fails immediately and by name, rather than silently producing
-wrong-shaped output later.
-
-    >>> rm = get_riser_model("FT-H")     # normalisation lives here, once
-    >>> rm.name
-    'FTH'
-    >>> rm.spec.components["MT"]
-    'Main Tube'
-    >>> cfg = rm.config("Box")
-    >>> keys = rm.route("Box", is_mt=False, damage="Pit", location="SG")
-
-Adding a new riser model
-------------------------
-1. ``lib/models/<name>.py`` exposing ``SPEC``, registered in
-   ``lib/models/__init__.py``.
-2. ``lib/sheet_configs/<name>_{box,pin,maintube}.py``, registered in
-   ``lib/sheet_configs/__init__.py``.
-3. ``lib/sheet_configs/routing/<name>.py`` with the six required matrices,
-   registered in ``lib/sheet_configs/routing/__init__.py``.
-4. An entry in ``RISER_TYPE_FOR_MODEL`` in ``lib/merit/payload.py`` — only
-   if the model is uploaded to Merit. That mapping is Merit's enum, not a
-   property of the joint, so it deliberately lives with the adapter; it
-   raises a clear error if missing.
-
-Miss any of 1–3 and :func:`get_riser_model` refuses to build the model,
-naming what's absent. ``tests/test_riser_model.py`` checks every registered
-model for completeness, so a new model is covered the day it's added.
-
-The Merit riser-type mapping is deliberately NOT here: it translates our
-vocabulary into an external system's enum, which is the adapter's job.
-Hanging it on the domain object would couple the core to an integration
-it otherwise knows nothing about.
+get_riser_model() refuses to build a model that's missing a part, so a
+half-registered one fails right away by name. To add a model:
+  1. lib/models/<name>.py with SPEC, registered in lib/models/__init__.py
+  2. lib/sheet_configs/<name>_{box,pin,maintube}.py, registered in lib/sheet_configs/__init__.py
+  3. lib/sheet_configs/routing/<name>.py with the six matrices, registered there too
+  4. RISER_TYPE_FOR_MODEL in lib/merit/payload.py, only if it goes to Merit
 """
 
 from __future__ import annotations
@@ -76,43 +35,24 @@ REQUIRED_ROUTING_MATRICES = (
     "ROUTING_PIN_MT",
     "ROUTING_PIN_LP",
 )
-"""Routing matrices every model must define.
-
-``ROUTING_PIN_SS`` is intentionally absent — the Seal Sub section exists
-only on the FT-H Pin sheet, and ``route_ss`` returns None where it doesn't
-apply.
-"""
+"""Routing matrices every model must have. No ROUTING_PIN_SS here: Seal Sub is
+only on the FT-H Pin sheet and route_ss returns None elsewhere."""
 
 
 class UnknownRiserModel(KeyError):
-    """Raised when a name doesn't match any registered riser model."""
+    """No registered riser model has this name."""
 
 
 class IncompleteRiserModel(ValueError):
-    """Raised when a registered model is missing one of its required parts.
-
-    This is the half-registered case: the model exists in one registry but
-    not another. Failing here — at lookup time, naming the missing part —
-    is the point of this module.
-    """
+    """The model is in some registries but missing a required part."""
 
 
 normalize_name = _normalize_model_name
-"""Canonicalise a riser-model name — see :mod:`lib.model_names`.
-
-Re-exported here because this is where callers meet the model concept.
-The implementation lives in its own dependency-free module so the
-registries below can share the single copy without an import cycle.
-"""
+"""Normalises a riser-model name. Lives in lib.model_names to avoid an import cycle."""
 
 
 class RiserModel:
-    """One riser model's complete data, behind one interface.
-
-    Instances are built by :func:`get_riser_model` and cached; treat them
-    as immutable. Construction validates that every required part is
-    present, so an instance is by definition complete.
-    """
+    """A complete riser model. Built and cached by get_riser_model(), don't mutate."""
 
     __slots__ = ("name", "spec", "_configs", "_routing_module")
 
@@ -122,15 +62,10 @@ class RiserModel:
         self._configs = configs
         self._routing_module = routing_module
 
-    # -- sheet configs ------------------------------------------------
+    # --- sheet configs ---
 
     def config(self, side):
-        """Return the sheet config for ``side`` ("Box"/"Pin"/"MainTube").
-
-        Every model is validated to have all three, so this never returns
-        None for a valid side. An unrecognised side is a programming
-        error and raises.
-        """
+        """Sheet config for "Box", "Pin" or "MainTube". Any other side raises."""
         try:
             return self._configs[side]
         except KeyError:
@@ -139,18 +74,10 @@ class RiserModel:
                 f"expected one of {list(SIDES)}."
             ) from None
 
-    # -- clause routing -----------------------------------------------
-    #
-    # The model is implicit: callers used to pass a model *string* into
-    # the routing package, which then re-normalised it. Holding the
-    # resolved module here removes that round-trip.
+    # --- clause routing ---
 
     def route(self, side, is_mt, damage, location):
-        """Route a (damage, location) pair to sub-field keys.
-
-        Returns a list of sub-field keys, the ``ALL`` or ``NA`` sentinel,
-        or None when the pair isn't in this model's matrix.
-        """
+        """Sub-field keys for (damage, location), the ALL/NA sentinel, or None if not in the matrix."""
         mod = self._routing_module
         if side == "Box":
             matrix = mod.ROUTING_BOX_MT if is_mt else mod.ROUTING_BOX_LINE
@@ -165,11 +92,7 @@ class RiserModel:
         return matrix.get((damage, location))
 
     def route_ss(self, side, damage, location=None):
-        """Route an SS (Seal Sub) clause.
-
-        SS is FT-H Pin-only. Returns None for models or sides without an
-        SS section, and callers reject the finding with a warning.
-        """
+        """Route an SS (Seal Sub) clause. Only FT-H Pin has SS, otherwise None."""
         if side != "Pin":
             return None
         matrix = getattr(self._routing_module, "ROUTING_PIN_SS", None)
@@ -182,11 +105,7 @@ class RiserModel:
 
 
 def _build(canonical_name):
-    """Assemble a RiserModel, validating that every required part exists.
-
-    Raises IncompleteRiserModel naming precisely what's missing. Kept
-    separate from the cache so tests can exercise validation directly.
-    """
+    """Build a RiserModel or raise IncompleteRiserModel listing what's missing."""
     missing = []
 
     spec = _models.get_spec(canonical_name)
@@ -227,12 +146,10 @@ _CACHE = {}
 
 
 def _known_names():
-    """Every name registered in any of the three underlying registries.
+    """Names in any of the three registries.
 
-    Deliberately a union, not an intersection: a model present in only one
-    registry is *known* but incomplete, and should produce an
-    IncompleteRiserModel (which says what's missing) rather than an
-    UnknownRiserModel (which would wrongly suggest a typo).
+    A union on purpose: a model in only one registry should raise
+    IncompleteRiserModel, not UnknownRiserModel, which would look like a typo.
     """
     names = set(_models.AVAILABLE_SPECS)
     names |= {normalize_name(n) for n in _sheet_configs.AVAILABLE_MODELS}
@@ -247,14 +164,9 @@ def available_riser_models():
 
 
 def get_riser_model(name):
-    """Look up a riser model by name. The single entry point.
+    """Look up a riser model ("FT-H", "fth", "FTH" all work).
 
-    Accepts any case and tolerates dashes ("FT-H", "fth", "FTH").
-
-    Raises :class:`UnknownRiserModel` if the name isn't registered
-    anywhere, or :class:`IncompleteRiserModel` if it's registered but
-    missing required parts. It never returns None — a caller that gets a
-    RiserModel back has a complete one.
+    Never returns None: raises UnknownRiserModel or IncompleteRiserModel instead.
     """
     canonical = normalize_name(name)
     if canonical is None:

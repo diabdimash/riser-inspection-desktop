@@ -1,29 +1,7 @@
-"""Findings panel for the Review tab.
+"""Editable findings table for the selected photo on the Review tab.
 
-Shows the editable findings table for the currently-selected photo:
-
-* Header — photo type pill + finding count + Save button (with
-  unsaved-edit indicator dot)
-* Table — one row per finding, with parsed component name, condition
-  badge, raw marking input (live-syncs back to ``ctx["findings_buffer"]``
-  via JS bridge), sheet-notes preview, delete-row button. "Add row"
-  footer for inserting blank rows.
-
-Public API:
-
-* :func:`build` — create the layout under the current parent and
-  store element refs onto ``ctx``.
-* :func:`render_for_photo` — populate the panel from an extraction
-  (called by photo_panel.render after picking the new active photo).
-* :func:`render_findings_table` — re-render just the table from the current
-  buffer (called after add / delete).
-* :func:`update_header` — re-render just the panel header (call when
-  dirty flag flips without table changes).
-
-The current project's :class:`ModelSpec` is read from ``ctx["spec"]``
-(set by the wire() handler in handlers.py) so model-specific vocabulary
-— FT-H's DPG location, future MR6 component codes — renders correctly
-in the parsed-component column and the sheet-notes preview.
+Edits go into ctx["findings_buffer"] through the JS bridge. The model spec
+comes from ctx["spec"] so FT-H names like DPG show up right.
 """
 
 import logging
@@ -43,11 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 def build(state: AppState, ctx: dict) -> None:
-    """Build the findings panel under the current parent.
-
-    Stores onto ``ctx``: ``findings_panel``, ``findings_title``,
-    ``btn_save``, ``findings_body``, ``findings_table_container``.
-    """
+    """Build the findings panel and put its elements on `ctx`."""
     findings_panel = ui.element("div").classes("panel").style(
         "margin-bottom:8px;"
     )
@@ -70,18 +44,11 @@ def build(state: AppState, ctx: dict) -> None:
 
 
 def render_for_photo(ctx: dict, photo: dict) -> None:
-    """Reset the buffer + dirty flag from ``photo``'s extraction and
-    re-render the table.
+    """Load the photo's findings into the buffer and redraw the table.
 
-    Called when the active photo changes — the buffer is the source of
-    truth during edits, so we sync it from disk state every time we
-    enter the photo. We also stash the original Findings on the
-    context so :func:`render_findings_table` can prefer them for unedited rows
-    (preserves the vision model's structured interpretation).
+    The saved findings go on ctx too, so unedited rows keep the model's own reading.
     """
-    # Unsaved edits are held, not thrown away, when the view moves on
-    # (another photo, a rotation, a refresh), and come back, still marked
-    # unsaved, when this photo is shown again.
+    # Keep unsaved edits when moving away and bring them back when this photo shows again.
     unsaved = ctx.setdefault("findings_unsaved", {})
     shown = ctx.get("findings_key")
     if shown is not None and ctx["findings_dirty"]["value"]:
@@ -107,15 +74,11 @@ def render_for_photo(ctx: dict, photo: dict) -> None:
 
 
 def findings_from_rows(saved_findings, rows, parse) -> tuple:
-    """The findings to save from the edited rows: ``(findings, warnings)``.
+    """Turn the edited rows into `(findings, warnings)` to save.
 
-    A row whose text is unchanged keeps its saved finding, so the vision
-    model's structured reading of it is not replaced by a re-parse of the
-    text. Rows are matched to saved findings by their text, not their
-    position: deleting a row must not shift the others onto the wrong
-    finding. A finding the model gave no text for shows as an empty row
-    and is kept. Edited rows are parsed with ``parse``; ones that fail are
-    reported in the warnings.
+    Unchanged rows keep their saved finding. Match by text, not position,
+    otherwise deleting a row shifts the rest onto the wrong findings.
+    Edited rows go through `parse`, failures end up in warnings.
     """
     unused: dict = {}
     for f in saved_findings or []:
@@ -137,38 +100,25 @@ def findings_from_rows(saved_findings, rows, parse) -> tuple:
 
 
 def forget_unsaved(ctx: dict, short: str) -> None:
-    """Drop unsaved edits held for a joint whose photos were just read
-    again: they describe findings that have been replaced."""
+    """Drop held unsaved edits for a joint that was just re-extracted."""
     unsaved = ctx.get("findings_unsaved") or {}
     for key in [k for k in unsaved if k[0] == short]:
         del unsaved[key]
 
 
 def render_findings_table(ctx: dict) -> None:
-    """Render just the findings table, using the current ``findings_buffer``.
+    """Redraw the findings table from findings_buffer.
 
-    Distinct from ``dashboard.handlers.render_table`` which renders the
-    joints overview table — this one renders the editable findings
-    list for a single photo.
-
-    Prefers the saved Finding (stashed on ctx by ``render_for_photo``)
-    when its ``raw_text`` matches the buffer entry exactly — this
-    keeps the vision model's interpretation visible for unedited
-    rows. Edited rows fall back to ``parse_finding`` so the user
-    sees feedback on their typing.
-
-    Reads the project's spec from ``ctx["spec"]`` (set by the
-    handlers' wire(); defaults to HMF if absent).
+    Unedited rows show the saved finding, edited rows are re-parsed so the
+    user sees what their typing turns into.
     """
     ctx["findings_table_container"].clear()
 
     saved_findings = ctx.get("findings_saved") or []
     spec = ctx.get("spec") or get_spec("HMF")
 
-    # Per-row sheet portions: each row shows the exact line(s) that finding
-    # contributes to the sheet (via the same normalizer + renderer the sheet
-    # uses). Falls back to describe_finding for RH photos / any error so the
-    # table can never break.
+    # Show each row's actual sheet text, using the sheet's own renderer.
+    # RH photos or any error fall back to describe_finding.
     portions, dropped_raws = {}, set()
     photo_type = (ctx.get("findings_photo_type") or "").upper()
     side = "Pin" if "PIN" in photo_type else ("Box" if "BOX" in photo_type else None)
@@ -199,8 +149,7 @@ def render_findings_table(ctx: dict) -> None:
         notes = ''
         if raw and raw.strip():
             f = None
-            # Prefer saved when raw is unchanged from the saved
-            # raw_text — preserves the model's structured form.
+            # Unchanged text: use the saved finding.
             if i < len(saved_findings):
                 cand = saved_findings[i]
                 if cand is not None and raw == (cand.raw_text or ""):
@@ -295,12 +244,7 @@ def render_findings_table(ctx: dict) -> None:
 
 
 def update_header(ctx: dict) -> None:
-    """Refresh just the findings panel-header (without re-rendering table).
-
-    Used when the dirty flag flips, or when the active photo changes
-    but the panel is otherwise unaffected (e.g. when there are no
-    findings to render but the header still needs the photo type).
-    """
+    """Redraw just the header (type, count, unsaved dot), not the table."""
     state = ctx["state"]
     short = ctx["selected"]["short"]
     if not short or not state.project:
@@ -325,10 +269,6 @@ def update_header(ctx: dict) -> None:
 
 
 def render_empty(ctx: dict, message: str = "No photo selected") -> None:
-    """Show a header-only state with no table rows.
-
-    Called when no joint is selected, or when the selected joint has
-    no extracted photos yet.
-    """
+    """Header with a message and no table, for when there's nothing extracted to show."""
     ctx["findings_title"].content = findings_header(placeholder=message)
     ctx["findings_table_container"].clear()

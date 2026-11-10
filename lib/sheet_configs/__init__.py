@@ -30,20 +30,10 @@ from ..model_names import normalize_model_name as _normalize_model
 
 
 def get_config(model, side):
-    """Look up a sheet config by model + side.
+    """Sheet config for (model, side), or None if not registered.
 
-    Internal accessor — callers should use
-    ``lib.riser_model.get_riser_model(model).config(side)``, which
-    resolves the whole model at once and fails loudly if it is
-    unregistered or incomplete. This function is what that entry point
-    reads, and it still returns ``None`` for a missing entry so the
-    entry point can report precisely which part is absent.
-
-    ``model`` accepts case-insensitive names with optional dashes
-    ("FT-H", "ft-h", "FTH" all map to the same entry). ``side`` must
-    be exactly one of "Box", "Pin", or "MainTube".
-
-    Returns ``None`` if the (model, side) pair isn't registered.
+    Use get_riser_model(model).config(side) instead; this is what it reads.
+    `side` must be exactly "Box", "Pin" or "MainTube".
     """
     key = _normalize_model(model)
     if key is None:

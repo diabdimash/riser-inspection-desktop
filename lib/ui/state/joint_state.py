@@ -1,31 +1,17 @@
-"""Per-joint state — the in-memory photo data for ONE joint.
+"""In-memory photos for one joint, so we don't re-read them on every render.
 
-A :class:`JointState` is a session-scoped cache of a single joint's
-photos (PIL images + Extraction objects) so the UI doesn't re-read
-them from disk on every render.
-
-It deliberately carries NO status flags. The canonical "is this joint
-extracted / generated / uploaded" answer comes from disk via
-:class:`AppState`'s ``is_*`` / ``status_of`` methods (backed by the
-status cache), which stay correct even when another process writes a
-file behind our back. Keeping status out of here removes the old
-dual-source-of-truth bug where an in-memory flag could silently
-disagree with what is actually on disk.
+No status flags here on purpose: status comes from disk via AppState, so it
+can't drift from what's really there.
 """
 
 from typing import List
 
 
 class JointState:
-    """In-memory photo data for a single joint.
+    """Photos for one joint.
 
-    Slots:
-
-    * ``short``   — joint short number (e.g. "101")
-    * ``photos``  — list of photo dicts: ``{filename, image, type,
-                    extraction, error}``. ``image`` is a PIL.Image
-                    (or None for missing files); ``extraction`` is
-                    an :class:`Extraction` (or None pre-extraction).
+    photos is a list of dicts {filename, image, type, extraction, error};
+    image and extraction can be None.
     """
 
     __slots__ = ("short", "photos")

@@ -1,5 +1,4 @@
-"""Upload tab CSS — login card, connected view, pending uploads,
-recent uploads, action cell links."""
+"""Upload tab CSS: login, connected view, pending and recent uploads."""
 
 CSS = r"""
 /* ============================================================

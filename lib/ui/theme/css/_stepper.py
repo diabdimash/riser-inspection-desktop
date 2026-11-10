@@ -1,6 +1,4 @@
-"""Workflow stepper CSS — 4-step progress indicator at the top of
-the Review tab. Steps: Extracted → Review findings → Generate sheets
-→ Upload."""
+"""CSS for the 4-step progress bar at the top of the Review tab."""
 
 CSS = r"""
 .stepper {

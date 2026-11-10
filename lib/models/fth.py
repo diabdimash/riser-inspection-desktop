@@ -1,36 +1,9 @@
-"""FT-H ModelSpec — Flange Trans-Hub riser joints.
+"""FT-H spec (Flange Trans-Hub joints). Mostly HMF grammar, except:
 
-FT-H grammar is mostly the same as HMF. The differences are encoded
-here explicitly:
-
-  * Box line components have 4 zones (A/B/C/D) on Wall and Seal Groove.
-    The notation accepts D as a zone letter; whether D is actually
-    written to a cell depends on the sheet config (FT-H Box configs
-    declare D coordinates; HMF configs do not, so D writes will warn).
-  * Pin line components retain 3 zones (A/B/C), same as HMF.
-  * MT (both sides) has only zone A. This is a sheet-config concern;
-    the parser still accepts other zones but the zone-unused warning
-    will fire if they were written.
-  * No Lifting Tool Profile on Box MT. Enforced at the fill layer by
-    the template-driven "has ltp_pit/ltp_scor?" check.
-  * DPG (Dowel Pin Groove) is a Pin-side location qualifier.
-
-Inheritance pattern
-~~~~~~~~~~~~~~~~~~~
-FT-H inherits universal vocabulary (damage codes, base components,
-base location qualifiers) from ``shared.py``, NOT from ``hmf.py``.
-The only place this module references HMF directly is the vision
-prompt, where we layer FT-H deltas on top of the HMF prompt body for
-expedience — splitting that long prompt into shared+model pieces is
-a future refactor.
-
-DPG status: placeholder.
-  We model DPG as LE-shaped — Pin-only, single forced zone (A here,
-  because FT-H MT is zone-A-only), readable name "dowel pin groove".
-  When the real DPG spec arrives, update:
-    * routing entries in routing/fth.py for (damage, DPG) on Pin MT
-    * Pin MT cell coordinates in fth_pin.py if DPG has its own sub-fields
-    * the vision-prompt section below
+Box lines have 4 zones (A-D) on Wall and Seal Groove, Pin lines keep 3,
+MT has only zone A, Box has no LP, and DPG is a Pin qualifier. Vocabulary
+comes from shared.py; only the prompt builds on hmf.py. DPG is a placeholder
+(Pin-only, forced to zone A) until we get the real spec.
 """
 
 from . import shared
@@ -38,17 +11,8 @@ from . import hmf as _hmf
 from .base import ModelSpec
 
 
-# ---------------------------------------------------------------------
-# Vision prompt — FT-H
-# ---------------------------------------------------------------------
-# Built by appending FT-H-specific notes to the HMF prompt body. This
-# is pragmatic: 95% of the grammar prose is shared and the HMF body
-# is the most complete worked-out version of it. The model-specific
-# delta lives at the end of the prompt so it overrides anything in
-# the HMF section that the model might pick up.
-#
-# Splitting the prompt itself into a shared+delta pair is a future
-# refactor — see the note at the bottom of shared.py.
+# --- Vision prompt (FT-H) ---
+# HMF prompt plus FT-H notes at the end, so they win over anything above
 
 _FTH_DELTA = """
 FT-H MODEL — DIFFERENCES FROM THE HMF NOTATION ABOVE:
@@ -111,51 +75,24 @@ apply unchanged to FT-H.
 _FTH_EXTRACTION_PROMPT = _hmf._HMF_EXTRACTION_PROMPT + _FTH_DELTA
 
 
-# ---------------------------------------------------------------------
-# Component vocabulary — shared base, no FT-H-specific additions today
-# ---------------------------------------------------------------------
-#
-# FT-H currently uses the same components and aliases as the shared
-# base. The literal copy via dict(...) gives FT-H its own dict so a
-# future per-model addition (e.g. adding an FT-H-specific component
-# code) can mutate this dict without affecting other models.
-#
-# If FT-H ever drops an alias that doesn't apply (say a future
-# spec retires "AS" → "LC" because LC is renamed), filter at this point:
-#
-#     _FTH_COMPONENT_ALIASES = {
-#         k: v for k, v in shared.BASE_COMPONENT_ALIASES.items()
-#         if k != "AS"
-#     }
+# --- Components ---
+# copied so FT-H additions don't leak into the shared dicts
 
 _FTH_COMPONENTS = dict(shared.BASE_COMPONENTS)
-# SS is a pseudo-component on the Pin side only. Its findings carry
-# damage information that contributes to the Main Tube sheet (same
-# wall / isf_pit / isf_scor cells as MT itself), rendered with a
-# "Seal Sub" prefix in the notes. The architecture mirrors LP.
+# SS: Pin-only, like LP. Fills the same MT cells, with a "Seal Sub" prefix in notes.
 _FTH_COMPONENTS["SS"] = "Seal Sub"
 
 _FTH_COMPONENT_ALIASES = dict(shared.BASE_COMPONENT_ALIASES)
 
 
-# ---------------------------------------------------------------------
-# Damage codes — universal, taken from shared
-# ---------------------------------------------------------------------
+# --- Damage codes ---
 
 _FTH_DAMAGE_CODES = shared.DAMAGE_CODES
 _FTH_DAMAGE_NAMES = shared.DAMAGE_NAMES
 
 
-# ---------------------------------------------------------------------
-# Location qualifiers — shared base PLUS DPG and DP (both FT-H Pin-only)
-# ---------------------------------------------------------------------
-#
-# DPG (Dowel Pin Groove) is a Pin-side MT qualifier.
-# DP  (Dowel Pin)        is a Pin-side SS-only qualifier (enforced in fill).
-#
-# DPG and DP share the "DP" prefix and are easy to confuse — the parser
-# accepts both, but the fill layer rejects DP on anything other than
-# SS findings with a warning.
+# --- Location qualifiers: base plus DPG (Pin MT) and DP (Pin SS only) ---
+# easy to mix up; fill rejects DP on anything but SS with a warning
 
 _FTH_LOCATION_QUALIFIERS = frozenset(
     set(shared.BASE_LOCATION_QUALIFIERS) | {"DPG", "DP"}
@@ -166,22 +103,14 @@ _FTH_LOCATION_NAMES["DPG"] = "dowel pin groove"
 _FTH_LOCATION_NAMES["DP"] = "dowel pin"
 
 
-# ---------------------------------------------------------------------
-# Location zone clamps — shared base PLUS DPG and DP → zone A
-# ---------------------------------------------------------------------
-#
-# Both DPG and DP clamp to zone A on the Pin side (the only MT/SS zone
-# present in FT-H). Inspector-written zones after these qualifiers are
-# overridden.
+# --- Zone clamps: DPG and DP go to zone A, the only MT/SS zone on FT-H ---
 
 _FTH_LOCATION_ZONE_CLAMPS = dict(shared.BASE_LOCATION_ZONE_CLAMPS)
 _FTH_LOCATION_ZONE_CLAMPS["DPG"] = ["A"]
 _FTH_LOCATION_ZONE_CLAMPS["DP"] = ["A"]
 
 
-# ---------------------------------------------------------------------
-# Build the spec
-# ---------------------------------------------------------------------
+# --- The spec ---
 
 SPEC = ModelSpec(
     name="FTH",
@@ -195,34 +124,24 @@ SPEC = ModelSpec(
     location_qualifiers=_FTH_LOCATION_QUALIFIERS,
     location_names=_FTH_LOCATION_NAMES,
 
-    # SG/TB still Box-only (universal). DPG and DP are Pin-only additions.
-    # DP additionally is SS-only (enforced at fill time, not in the spec).
+    # DP being SS-only is checked in fill, not here
     box_only_locations=shared.BOX_ONLY_LOCATIONS_BASE,
     pin_only_locations=frozenset({"DPG", "DP"}),
     pin_only_damage=shared.PIN_ONLY_DAMAGE,
-    # RH composition is asymmetric: Box uses RW (Retaining Washer) where
-    # Pin uses TI (Threaded Inserts). SL (Spirolox) is also Pin-only.
-    # ARK (Anti-Rotation Key) is on both sides, folding into RW on Box
-    # and into TI on Pin.
+    # Box has RW where Pin has TI, SL is Pin-only, ARK is on both
+    # (folds into RW on Box, TI on Pin)
     box_only_components=frozenset({"RW"}),
     pin_only_components=frozenset({"TI", "SL"}),
 
-    # LE clamps to C (universal). DPG and DP clamp to A on the Pin side
-    # (matches the placeholder DPG spec; DP per the published B.5 SS
-    # routing matrix where only zone A is meaningful on the SS section).
     location_zone_clamps=_FTH_LOCATION_ZONE_CLAMPS,
     damage_zone_clamps=shared.DAMAGE_ZONE_CLAMPS,
 
-    # SL/ARK are part of FT-H's RH composition (same as HMF, but
-    # declared independently because RH composition is the kind of
-    # thing future models might genuinely differ on).
     rh_subcomponents=shared.BASE_RH_SUBCOMPONENTS,
     rh_subcomponent_names=shared.BASE_RH_SUBCOMPONENT_NAMES,
     rh_whole_joint=shared.RH_WHOLE_JOINT,
 
     expected_components={
-        # No LP expected on FT-H Box: there's no LP section in the
-        # template. LP on Pin still expected (FT-H Pin has LP on MT).
+        # the FT-H Box template has no LP section, Pin does
         "BOX":    frozenset({"H1", "H2", "C", "K", "B", "MT"}),
         "PIN":    frozenset({"H1", "H2", "C", "K", "B", "MT", "LP"}),
         "RH BOX": frozenset({"RW", "ARK", "TC", "BM", "EC"}),

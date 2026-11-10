@@ -1,20 +1,4 @@
-"""Photo viewer panel for the Review tab.
-
-The middle section of the review tab's main column. Contains:
-
-* Photo frame — bezel, image, photo counter overlay, controls overlay
-  (rotate L / rotate R / expand to fullscreen), nav arrows
-* Filmstrip — vertical thumbnail strip on the right of the photo frame
-* Info bar — pill row showing File / Type / Joint / RFID
-* Warn strip — yellow alert banner under the photo
-
-Public API:
-
-* :func:`build` — create the layout under the current parent and
-  store element refs onto ``ctx``.
-* :func:`render` — update the panel from current state (called by
-  the master ``render_active`` in handlers.py).
-"""
+"""Photo viewer on the Review tab: photo, filmstrip, info pills and warnings."""
 
 import logging
 
@@ -31,17 +15,11 @@ logger = logging.getLogger(__name__)
 
 
 def build(state: AppState, ctx: dict) -> None:
-    """Build the photo section under the current parent.
-
-    Stores onto ``ctx``: ``photo_section``, ``photo_frame``,
-    ``counter_html``, ``btn_rot_left``, ``btn_rot_right``,
-    ``btn_expand``, ``photo_mock``, ``btn_prev``, ``btn_next``,
-    ``filmstrip_inner``, ``info_html``, ``btn_reextract``, ``warn_html``.
-    """
+    """Build the photo section and put its elements on `ctx`."""
     photo_section = ui.element("div").classes("photo-section")
     ctx["photo_section"] = photo_section
     with photo_section:
-        # Side-by-side: photo on the left, vertical filmstrip on the right
+        # Photo on the left, filmstrip on the right.
         with ui.element("div").classes("photo-row"):
             photo_frame = ui.element("div").classes("photo-frame")
             ctx["photo_frame"] = photo_frame
@@ -85,7 +63,7 @@ def build(state: AppState, ctx: dict) -> None:
                             '<line x1="21" y1="3" x2="14" y2="10"/>'
                             '<line x1="3" y1="21" x2="10" y2="14"/></svg>'
                         )
-                # photo_mock click also opens fullscreen (cursor: zoom-in)
+                # Clicking the photo opens fullscreen too.
                 ctx["photo_mock"] = ui.html(
                     '<div class="photo-mock" '
                     'onclick="window.__fs_open && window.__fs_open()">'
@@ -114,18 +92,13 @@ def build(state: AppState, ctx: dict) -> None:
                         'viewBox="0 0 24 24">'
                         '<polyline points="9 18 15 12 9 6"/></svg>'
                     )
-            # filmstrip — class is on the ui.html element directly so
-            # the thumbs become DIRECT children of .filmstrip and the
-            # flex layout actually applies to them. (Wrapping in
-            # ui.element + ui.html added an extra div that broke flex.)
+            # Class goes on the ui.html itself so the thumbs are direct
+            # children of .filmstrip, an extra wrapper div breaks the flex layout.
             ctx["filmstrip_inner"] = ui.html('').classes("filmstrip")
-        # photo info bar
         with ui.element("div").classes("photo-info"):
             ctx["info_html"] = ui.html('')
             with ui.element("div").classes("right"):
-                # Force a full re-extraction of every photo in the joint
-                # (ignores the incremental skip). Secondary styling — it's
-                # the deliberate "redo everything" escape hatch.
+                # Redo every photo in the joint. Secondary style, it's not the usual action.
                 ctx["btn_reextract_all"] = ui.element("button") \
                     .classes("btn sm") \
                     .style("min-width:104px;justify-content:center;")
@@ -136,17 +109,11 @@ def build(state: AppState, ctx: dict) -> None:
                     .style("min-width:96px;justify-content:center;")
                 with ctx["btn_reextract"]:
                     ui.html("Re-extract")
-        # warn strip
         ctx["warn_html"] = ui.html('')
 
 
 def render(state: AppState, ctx: dict) -> None:
-    """Update the photo viewer from the current selection + photo idx.
-
-    No selection / no project → empty state. Selected joint with no
-    photos → "Not extracted" placeholder. Otherwise: render frame +
-    filmstrip + info pills + warn strip from the active photo.
-    """
+    """Redraw the photo viewer for the selected joint and photo."""
     from ....models import get_spec
 
     short = ctx["selected"]["short"]
@@ -167,8 +134,7 @@ def render(state: AppState, ctx: dict) -> None:
         ctx["warn_html"].content = ''
         return
 
-    # Project's spec — fed into get_warnings so per-finding warnings get
-    # the right component names for FT-H / future models.
+    # Spec so warnings use the right component names for the model.
     spec = get_spec(state.project.riser_model)
 
     js = state.get_joint(short)
@@ -180,10 +146,8 @@ def render(state: AppState, ctx: dict) -> None:
 
     if photos:
         p = photos[idx]
-        # "New since last sheets" reference: photos extracted after the
-        # joint was last generated need review. Read the last-generation
-        # time from the cached detail record (warmed by prime) — NOT a
-        # live scandir, which on Google Drive froze every joint switch.
+        # Photos extracted after the last sheet generation count as new. Use the
+        # cached time, a live scandir on Google Drive froze every joint switch.
         last_gen = state.detail_of(short).get("last_generated")
         new_total = sum(1 for pp in photos if is_new_photo(pp, last_gen))
         pending_total = sum(1 for pp in photos if pp.get("pending"))
@@ -216,7 +180,7 @@ def render(state: AppState, ctx: dict) -> None:
                 'No image available'
                 '</div></div>'
             )
-        # Filmstrip — each thumb emits 'filmstrip_pick' with its index
+        # Each thumb sends filmstrip_pick with its index.
         thumbs = []
         for i, pp in enumerate(photos):
             cls = "fs-thumb"
@@ -253,7 +217,6 @@ def render(state: AppState, ctx: dict) -> None:
             p, joint_short=short,
             editable=not state.is_uploaded(short),
         )
-        # Warning strip
         warns = get_warnings(p.get("extraction"), spec=spec)
         ctx["warn_html"].content = warn_strip(warns) if warns else ''
     else:
@@ -267,7 +230,7 @@ def render(state: AppState, ctx: dict) -> None:
             '</div></div>'
         )
         ctx["filmstrip_inner"].content = ''
-        # Brief info bar showing the joint number
+        # Just the joint number in the info bar.
         from ...theme.icons import ICON_JOINT
         ctx["info_html"].content = (
             '<div class="info-pills">'

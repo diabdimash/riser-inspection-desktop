@@ -1,18 +1,6 @@
-"""Reports event handlers — refresh, generate, open-photo, open-report.
+"""Reports tab handlers: refresh, generate report, open alert photo, open report.
 
-The reports tab has four event-driven entry points:
-
-* ``refresh()`` — recompute KPIs, alerts, activity, reports list, and
-  push them into the four ``ui.html`` slots in the layout.
-* ``generate_report()`` — invoke the Excel report writer, then refresh.
-* ``on_open_alert_photo`` — JS bridge handler: open the source photo
-  for an alert in the modal dialog.
-* ``on_open_report`` — JS bridge handler: stream a generated report
-  back to the browser as a download.
-
-The :func:`wire` function attaches all of these to the layout's UI
-elements (read from ``ctx``) and returns the ``refresh`` callback
-the tab loader uses.
+wire() attaches them to the layout and returns refresh for the tab loader.
 """
 
 import json
@@ -40,15 +28,11 @@ REPORTS_SECS = 120
 
 
 def wire(state: AppState, ctx: dict) -> Callable[[], None]:
-    """Attach handlers and return the ``refresh`` callback.
+    """Attach the handlers and return refresh.
 
-    ``ctx`` must be populated by ``view.build_reports`` with:
-
-    * ``kpi_html``, ``alerts_html``, ``activity_html``,
-      ``reports_list_html`` — the four ui.html slots
-    * ``btn_generate`` — the Generate button
-    * ``photo_dialog_state`` — dict with ``dialog``, ``image_html``,
-      ``title_html``, ``meta_html`` for the alert-photo modal
+    ctx comes from view.build_reports: the four ui.html slots (kpi_html,
+    alerts_html, activity_html, reports_list_html), btn_generate and
+    photo_dialog_state.
     """
 
     def refresh():
@@ -58,10 +42,9 @@ def wire(state: AppState, ctx: dict) -> Callable[[], None]:
             ctx["activity_html"].content = activity_panel_empty()
             ctx["reports_list_html"].content = ''
             return
-        # Reading every joint's files can take a long time on Google
-        # Drive. Done in the background: on the page's own thread it held
-        # up the whole app after every load, long enough for the browser
-        # to lose its connection.
+        # reading every joint's files is slow on Google Drive, so do it in the
+        # background. On the page thread it blocked the app long enough for the
+        # browser to lose its connection.
         ui.timer(0, _refresh_from_disk, once=True)
 
     async def _refresh_from_disk():
@@ -86,8 +69,8 @@ def wire(state: AppState, ctx: dict) -> Callable[[], None]:
             ctx[key].content = html
 
     def _panels_from_disk() -> dict:
-        """Every Reports panel's HTML, read from the project folder.
-        Runs in a background thread; touches no page elements."""
+        """HTML for every Reports panel, read from the project folder.
+        Runs in a background thread, so don't touch page elements here."""
         alerts = collect_alerts(state)
         c4 = sum(1 for a in alerts if a["condition"] == 4)
         c5 = sum(1 for a in alerts if a["condition"] >= 5)
@@ -171,12 +154,7 @@ def wire(state: AppState, ctx: dict) -> Callable[[], None]:
 
 def _open_photo(state: AppState, joint: str, fname: str,
                 dlg_state: dict) -> None:
-    """Look up the source photo on disk and load it into the dialog.
-
-    Tries ``project_root/<joint>/<fname>`` first, falls back to
-    ``output_dir/<joint>/<fname>``. Notifies with a warning if the
-    photo can't be found.
-    """
+    """Load the alert's photo into the dialog, trying project_root then output_dir."""
     dialog = dlg_state.get("dialog")
     image_el = dlg_state.get("image_html")
     title_el = dlg_state.get("title_html")

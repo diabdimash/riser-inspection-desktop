@@ -1,15 +1,7 @@
-"""Workflow stepper widget — 4-step progress indicator at the top of
-the Review tab.
+"""The 4 steps at the top of the Review tab: extract, review, generate, upload.
 
-Steps are: Extracted → Review findings → Generate sheets → Upload.
-The "active" step is the next one not yet done; previous steps are
-marked done with a checkmark; pending steps show their number.
-
-When a joint is selected, the stepper also shows a small chip to the
-far right with the joint's short number, serial, and status pill.
-
-Pure function — takes status string + AppState (for serial lookup),
-returns an HTML string.
+Done steps get a check, the next one is active. With a joint selected
+there's also a chip on the right with its number, serial and status.
 """
 
 from typing import Optional
@@ -20,15 +12,8 @@ from ..theme.badges import status_pill
 
 def stepper_html(short: Optional[str], status: str,
                  state: AppState = None) -> str:
-    """Build the workflow stepper HTML.
-
-    :param short:   selected joint's short number, or ``None`` for the
-                    "no joint selected" rendering (all steps pending).
-    :param status:  one of ``"not_started" | "incomplete" | "ready" |
-                    "extracted" | "generated" | "uploaded"``.
-    :param state:   optional AppState — needed to look up the joint's
-                    serial number for the right-side chip.
-    """
+    """Stepper HTML. `short=None` means no joint, all steps pending.
+    `state` is only needed for the serial number."""
     is_extracted = status in ("extracted", "generated", "uploaded")
     is_generated = status in ("generated", "uploaded")
     is_uploaded = status == "uploaded"
@@ -50,7 +35,7 @@ def stepper_html(short: Optional[str], status: str,
                 f'<span class="lbl">{label}</span>'
                 f'</div>')
 
-    # Active step is the next one not yet done
+    # active = first one not done
     if not is_extracted:
         active_step = 1
     elif not is_generated:

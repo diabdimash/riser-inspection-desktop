@@ -5,17 +5,16 @@ from pathlib import Path
 
 DEFAULT_CONDITION = 2
 
-# The model the vision API is asked to read photos with, and its answer cap.
+# Vision model and its answer token cap.
 VISION_MODEL = "claude-opus-4-7"
 VISION_MAX_TOKENS = 4000
 
-# Next to the app, wherever it is started from (a shortcut's "Start in"
-# folder must not decide where the templates are).
+# Relative to the app itself, so a shortcut's "Start in" folder doesn't matter.
 APP_DIR = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = APP_DIR / "templates"
 OUTPUT_DIR = APP_DIR / "filled_sheets"
 
-# Name of the .env setting that holds the vision API key (see README).
+# .env setting that holds the vision API key.
 API_KEY_SETTING = "ANTHROPIC_API_KEY"
 NO_API_KEY = "No vision API key is set. Add it to the .env file (see README)."
 

@@ -1,15 +1,4 @@
-"""State layer — runtime state + persistence.
-
-Modules:
-
-* ``app_state``    — :class:`AppState` (global UI state, project/joints/auth)
-* ``joint_state``  — :class:`JointState` (per-joint photos + flags)
-* ``persistence``  — :func:`save_extraction`, :func:`load_extraction`,
-                     :func:`ensure_joint_loaded` (disk round-trip)
-
-Re-exports below preserve the old ``from .state import …`` surface so
-nothing outside this package needs to change.
-"""
+"""App state, per-joint photo data and saving/loading extractions."""
 
 from .app_state import AppState
 from .joint_state import JointState

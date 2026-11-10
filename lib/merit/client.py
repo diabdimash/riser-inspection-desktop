@@ -1,16 +1,4 @@
-"""Merit API client — all HTTP interactions with the Merit platform.
-
-Handles retries, error classification, and response parsing.
-Every public method returns clean Python objects or raises MeritAPIError.
-
-Endpoints used:
-    POST /searchRisers         → find riser UUID by serial number
-    GET  /getNewInspection     → create blank inspection (Merit assigns ID)
-    POST /saveInspection       → save filled inspection
-    POST /searchSites          → list available sites/vessels
-    POST /searchInspections    → list inspections for a site
-    GET  /getInspection        → get full inspection detail
-"""
+"""HTTP calls to Merit, with retries. Public methods return plain dicts/lists or raise MeritAPIError."""
 
 import logging
 import time
@@ -28,7 +16,7 @@ RETRY_BACKOFF = 2  # seconds, doubled each retry
 
 
 class MeritAPIError(Exception):
-    """Raised when a Merit API call fails after retries."""
+    """A Merit call failed (after retries, where we retry)."""
     def __init__(self, message: str, status_code: int = None,
                  endpoint: str = None):
         self.status_code = status_code
@@ -37,31 +25,16 @@ class MeritAPIError(Exception):
 
 
 class MeritClient:
-    """Client for the Merit riser inspection API.
-
-    Usage:
-        auth = MeritAuth()
-        auth.login(email, password)
-        client = MeritClient(auth)
-
-        riser_id = client.find_riser(site_id, serial_number="112991355-0151111")
-        template = client.create_inspection(riser_id, inspection_type="standard")
-        client.save_inspection(filled_payload)
-    """
+    """Merit API client. Needs a logged-in MeritAuth."""
 
     def __init__(self, auth: MeritAuth):
         self.auth = auth
         self.base_url = auth.base_url
 
-    # ------------------------------------------------------------------
-    # Sites
-    # ------------------------------------------------------------------
+    # --- Sites ---
 
     def get_sites(self) -> List[Dict]:
-        """Fetch all accounts and sites the user has access to.
-
-        Returns list of {id, name, account, account_id}.
-        """
+        """Sites the user can see, as {id, name, account, account_id}."""
         url = f"{self.base_url}/getAccountsWithSites"
         params = {"_": _timestamp()}
 
@@ -84,15 +57,10 @@ class MeritClient:
                      len(sites), len(accounts))
         return sites
 
-    # ------------------------------------------------------------------
-    # Risers
-    # ------------------------------------------------------------------
+    # --- Risers ---
 
     def search_risers(self, site_id: str, count: int = 500) -> List[Dict]:
-        """Search all risers at a given site.
-
-        Returns list of riser dicts with id, serialNumber, jointNumber, etc.
-        """
+        """All risers at a site, as Merit's riser dicts."""
         url = f"{self.base_url}/searchRisers"
         payload = {
             "data": {
@@ -125,10 +93,7 @@ class MeritClient:
         return risers
 
     def find_riser(self, site_id: str, serial_number: str) -> Optional[str]:
-        """Find a riser UUID by its serial number at a given site.
-
-        Returns the riser UUID string, or None if not found.
-        """
+        """Riser UUID for a serial number at a site, or None."""
         risers = self.search_risers(site_id)
         serial_clean = serial_number.strip()
 
@@ -143,10 +108,7 @@ class MeritClient:
         return None
 
     def build_riser_lookup(self, site_id: str) -> Dict[str, str]:
-        """Build a {serial_number: riser_uuid} lookup for all risers at a site.
-
-        Call once at project start, then use the dict for fast lookups.
-        """
+        """{serial: riser UUID} for a site. Build it once per project."""
         risers = self.search_risers(site_id)
         lookup = {}
         for riser in risers:
@@ -156,25 +118,13 @@ class MeritClient:
         logger.info("Built riser lookup: %d serials → UUIDs", len(lookup))
         return lookup
 
-    # ------------------------------------------------------------------
-    # Inspections
-    # ------------------------------------------------------------------
+    # --- Inspections ---
 
     def create_inspection(self, riser_id: str,
                           inspection_type: str = "standard") -> Dict:
-        """Create a new blank inspection for a riser.
+        """Create a blank inspection ("standard" = annual, or "major") and return Merit's response.
 
-        Merit generates the inspection UUID. Returns the full template dict
-        that will be filled and sent back via save_inspection().
-
-        Args:
-            riser_id: Merit riser UUID
-            inspection_type: "standard" (annual) or "major"
-
-        Returns:
-            The inspection template dict (from data.inspection).
-
-        Raises MeritAPIError if the request fails.
+        Merit picks the inspection id. We fill the template and send it back with save_inspection().
         """
         url = f"{self.base_url}/getNewInspection"
         params = {
@@ -183,8 +133,7 @@ class MeritClient:
             "_": _timestamp(),
         }
 
-        # Never retried: each call creates an inspection in Merit, so a
-        # request that timed out may already have made one.
+        # no retries here, a timed-out call may still have created the inspection
         data = self._get(url, params=params, retry=False)
         if not data or "data" not in data:
             raise MeritAPIError(
@@ -204,11 +153,7 @@ class MeritClient:
         return data
 
     def save_inspection(self, payload: Dict) -> bool:
-        """Save a filled inspection to Merit.
-
-        Sends the payload EXACTLY as built by build_merit_payload —
-        wrapped in {"data": {"inspection": {...}}}. No modifications.
-        """
+        """Send the payload from build_merit_payload to Merit as-is."""
         inspection_id = (payload.get("data", {})
                                 .get("inspection", {})
                                 .get("id", "?"))
@@ -226,7 +171,7 @@ class MeritClient:
         return True
 
     def get_inspection(self, inspection_id: str) -> Optional[Dict]:
-        """Fetch full inspection detail by ID."""
+        """Full inspection by id."""
         url = f"{self.base_url}/getInspection"
         params = {"id": inspection_id, "_": _timestamp()}
         return self._get(url, params=params)
@@ -259,29 +204,18 @@ class MeritClient:
         logger.info("Found %d inspections", len(inspections))
         return inspections
 
-    # ------------------------------------------------------------------
-    # Internal HTTP helpers (retries + error handling)
-    # ------------------------------------------------------------------
+    # --- HTTP helpers ---
 
     def _get(self, url: str, retry: bool = True, **kwargs) -> Optional[Dict]:
-        """GET, with retries unless ``retry`` is False. Returns parsed JSON or None."""
+        """GET, retried unless retry=False. Parsed JSON or None."""
         return self._request("GET", url, retry=retry, **kwargs)
 
     def _post(self, url: str, **kwargs) -> Optional[Dict]:
-        """POST with retries. Returns parsed JSON or None."""
+        """POST with retries. Parsed JSON or None."""
         return self._request("POST", url, **kwargs)
 
     def _request(self, method: str, url: str, retry: bool = True, **kwargs) -> Optional[Dict]:
-        """Make an HTTP request with exponential backoff retries.
-
-        Retries on:
-            - Network errors (ConnectionError, Timeout)
-            - Server errors (5xx)
-
-        Does NOT retry on:
-            - Client errors (4xx) — these are definitive failures
-            - Auth errors (401/403) — re-login needed
-        """
+        """Request with backoff. Retries network errors and 5xx, never 4xx (401/403 means log in again)."""
         if not self.auth.is_authenticated:
             raise MeritAPIError("Not authenticated — call auth.login() first")
 
@@ -295,7 +229,6 @@ class MeritClient:
             try:
                 resp = self.auth.session.request(method, url, **kwargs)
 
-                # Auth failure — don't retry
                 if resp.status_code in (401, 403):
                     raise MeritAPIError(
                         f"Authentication rejected (HTTP {resp.status_code}). "
@@ -304,7 +237,7 @@ class MeritClient:
                         endpoint=url,
                     )
 
-                # Client error — don't retry, but capture error body
+                # other 4xx: no retry, keep the body for the error
                 if 400 <= resp.status_code < 500:
                     try:
                         error_body = resp.text[:500]
@@ -320,7 +253,6 @@ class MeritClient:
                         endpoint=url,
                     )
 
-                # Server error — retry
                 if resp.status_code >= 500:
                     logger.warning(
                         "%s %s → HTTP %d (attempt %d/%d)",
@@ -331,11 +263,10 @@ class MeritClient:
                         time.sleep(RETRY_BACKOFF ** attempt)
                     continue
 
-                # Success — parse JSON
                 try:
                     return resp.json()
                 except ValueError:
-                    # Some endpoints return empty 200
+                    # some endpoints return an empty 200
                     return {"success": True}
 
             except requests.exceptions.Timeout:
@@ -361,5 +292,5 @@ class MeritClient:
 
 
 def _timestamp() -> int:
-    """Millisecond timestamp for cache-busting Merit requests."""
+    """Millisecond timestamp, Merit uses it to bust caches."""
     return int(time.time() * 1000)

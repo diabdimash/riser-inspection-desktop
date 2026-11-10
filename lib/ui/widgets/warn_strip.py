@@ -1,16 +1,10 @@
-"""Warning strip widget — bulleted alert banner under the photo viewer.
-
-Renders a yellow ``.warn-strip`` block when an extraction has any
-warnings (top-level or per-finding). Empty input → empty string, so
-callers can do ``warn_html.content = warn_strip(get_warnings(ex))``
-unconditionally without checking emptiness.
-"""
+"""Yellow warning list under the photo. No warnings, empty string."""
 
 from typing import Iterable
 
 
 def warn_strip(warnings: Iterable[str]) -> str:
-    """Build the warning strip HTML, or empty string if no warnings."""
+    """Warning strip HTML, or '' if there are no warnings."""
     items = [w for w in (warnings or []) if w]
     if not items:
         return ""

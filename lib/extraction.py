@@ -1,14 +1,7 @@
 
-"""Vision-model extraction of inspection findings from a riser photo.
+"""Turns the vision model's answer for a riser photo into an Extraction.
 
-This module owns the API call and the JSON parsing. The per-model
-prompt text (notation reference, grammar, examples, common misreads)
-lives in lib/models/{hmf,fth}.py as ``spec.vision_prompt`` — each
-``extract_from_image`` call takes a model name and looks up the right
-spec.
-
-Downstream code (fill, writer) does not know what model or provider
-produced the data.
+Prompts live in lib/models/{hmf,fth}.py as spec.vision_prompt.
 """
 
 import json
@@ -22,46 +15,19 @@ from .vision import VisionModelExtractor, VisionExtractor
 from . import inspectors as inspector_registry
 
 
-# ----------------------------------------------------------------------
-# Backward-compatible module-level prompt constant.
-#
-# Anything that imported EXTRACTION_PROMPT from this module before the
-# spec refactor still gets the HMF prompt. New code should call
-# ``extract_from_image(img, api_key, model=...)`` and let the function
-# pick the right spec internally — this constant only exists for
-# legacy import compatibility.
-# ----------------------------------------------------------------------
+# kept for old imports, new code should pass model= to extract_from_image
 
 EXTRACTION_PROMPT = get_spec("HMF").vision_prompt
 
 
-# ----------------------------------------------------------------------
-# JSON -> domain objects
-# ----------------------------------------------------------------------
+# --- JSON -> domain objects ---
 
 def _clause_from_json(raw: dict, spec, warnings: list = None) -> DamageClause:
-    """Build a DamageClause from one JSON clause object.
+    """Build a DamageClause from one clause dict in the model's JSON.
 
-    Distinct from ``notation._parse_clause`` which takes a string —
-    this builder takes a structured dict straight from the vision
-    model's JSON output, so it doesn't run the text parser.
-
-    Damage codes are case-canonicalized via the spec's damage map —
-    "cor"/"COR"/"Cor" all become "Cor", "slick"/"SLICK" become
-    "Slick", etc. This matches the parser-side behavior and protects
-    downstream string-equality checks (``c.damage == "Slick"``,
-    ``c.damage == "REPLACE"`` etc.) from vision-model casing
-    variations.
-
-    ``warnings``, when provided, gets the same parser-side sanity
-    warnings the text path emits — so the model-JSON path doesn't
-    silently lose checks like "SG without IW/OW". The model's own
-    warnings (from ``data["warnings"]``) are independent of these;
-    when the model goes quiet about an interpretive call, these
-    code-side warnings still fire.
-
-    ``spec`` is required — callers must pass the model spec
-    explicitly so the right damage-code canonicalization is used.
+    Damage codes get their canonical case ("cor" -> "Cor") since later code
+    compares them as strings. If `warnings` is given, we add the same sanity
+    warnings the text parser would (e.g. SG without IW/OW).
     """
     from .notation import _damage_canonical
     damage_canonical = _damage_canonical(spec)
@@ -78,14 +44,10 @@ def _clause_from_json(raw: dict, spec, warnings: list = None) -> DamageClause:
     if iw_ow == "":
         iw_ow = None
 
-    # Canonicalize damage code case if it's recognized in this spec.
     if isinstance(damage, str) and damage:
         damage = damage_canonical.get(damage.upper(), damage)
 
-    # SG-without-IW/OW sanity check — applies whether the model
-    # narrated it or not. The text-parser path (notation._parse_clause)
-    # has the equivalent check; mirroring it here ensures both code
-    # paths produce the same warnings on the same data.
+    # same check as notation._parse_clause, so both paths warn the same way
     if warnings is not None and location == "SG" and not iw_ow:
         warnings.append(
             "SG without IW/OW annotation; routing to all SG zones — "
@@ -106,28 +68,10 @@ _SIGNATURE_RE = re.compile(r"^[A-Za-z]{2,3}$")
 
 
 def _resolve_signature(raw, warnings: list) -> str | None:
-    """Validate and normalize an inspector-signature value.
+    """Return uppercase 2-3 letter initials from "DA" or "INSP-DA", or None.
 
-    Accepts:
-      - A bare string of 2-3 letters (e.g. "DA", "da", "JRS").
-      - A string formatted as "INSP-DA" (defensive — if the model
-        emitted the full token instead of the initials, strip the
-        prefix).
-      - None or empty string → returns None (no signature present).
-
-    Returns the uppercase initials when valid, or None when the input
-    is missing or unparseable. Appends to ``warnings``:
-      - "Inspector signature ..." if the value is non-empty but
-        doesn't match the expected 2-3 letter format.
-      - "Unknown inspector ..." if the initials parse but aren't in
-        the registry. Per Phase 1 design, this is a warning not an
-        error — the signature is preserved and downstream code uses
-        the raw initials in displays where the full name isn't
-        available.
-
-    Per Phase 1 design: missing signature is also a warning, but that
-    is emitted by the caller (it has more context about which photo
-    the signature was missing from).
+    Bad formats are dropped with a warning. Unknown initials are kept but
+    warned about. The caller warns about a missing signature.
     """
     if raw is None:
         return None
@@ -139,7 +83,6 @@ def _resolve_signature(raw, warnings: list) -> str | None:
     candidate = raw.strip()
     if not candidate:
         return None
-    # Strip "INSP-" prefix if the model emitted the whole token.
     if candidate.upper().startswith("INSP-"):
         candidate = candidate[5:].strip()
     if not _SIGNATURE_RE.match(candidate):
@@ -158,25 +101,11 @@ def _resolve_signature(raw, warnings: list) -> str | None:
 
 
 def _parse_finding(raw: dict, spec) -> Finding:
-    """Build a Finding from one JSON finding object.
+    """Build a Finding from one finding dict in the model's JSON.
 
-    Condition lives on clauses only. Finding.condition is derived as
-    max(clause conditions). Forward inheritance fills gaps.
-
-    Recognizes "RG" as a component (case-insensitive): the component
-    is normalized to "BM" (same sheet section) and a dynamic
-    ``_is_riser_guard`` attribute is set so the comment builder
-    renders "Riser Guard, no buoyancy" instead of leaving the prefix
-    off. BM and RG are mutually exclusive at the joint level.
-
-    Parser-side warnings (SG-without-IW/OW, unknown component) get
-    collected onto ``finding.warnings`` here. These fire regardless
-    of whether the vision model itself narrated the same issue —
-    that way QA gets a consistent breadcrumb even when the model
-    goes quiet about interpretive calls.
-
-    ``spec`` is required — callers must pass the model spec
-    explicitly so the right component alias resolution is used.
+    Conditions live on clauses; a clause without one inherits the previous
+    clause's, and the finding gets the worst. "RG" becomes "BM" with
+    _is_riser_guard set so the comment says "Riser Guard, no buoyancy".
     """
     from .notation import resolve_component
     s = spec
@@ -185,42 +114,33 @@ def _parse_finding(raw: dict, spec) -> Finding:
     if clauses_raw is None:
         clauses_raw = raw.get("damage", []) or []
 
-    # Collect clause-level warnings from the JSON builder.
     clause_warnings = []
     clauses = [
         _clause_from_json(c, s, warnings=clause_warnings)
         for c in clauses_raw if c
     ]
 
-    # Legacy: if model still outputs finding-level condition, use it as
-    # fallback for clauses that lack their own condition.
+    # older answers put condition on the finding, use it as a fallback
     fallback_cond = raw.get("condition")
 
-    # Ensure at least one clause exists (condition-only case)
+    # condition-only finding still needs one clause
     if not clauses and fallback_cond is not None:
         clauses = [DamageClause(condition=fallback_cond, damage="")]
 
-    # Forward-inherit: clause without condition gets previous clause's condition
     prev_cond = fallback_cond
     for clause in clauses:
         if clause.condition is None:
             clause.condition = prev_cond
         prev_cond = clause.condition
 
-    # Finding condition = worst across all clauses (always derived)
     all_conds = [c.condition for c in clauses if c.condition is not None]
     derived_cond = max(all_conds) if all_conds else fallback_cond
 
-    # Detect RG and normalize to BM. The dynamic _is_riser_guard
-    # attribute is what downstream code reads to render the "Riser
-    # Guard, no buoyancy" prefix in comments.
     raw_component = raw.get("component", "") or ""
     is_riser_guard = raw_component.strip().upper() == "RG"
     component = resolve_component(raw_component, s)
 
-    # Unknown-component check — same as in notation.parse_finding, but
-    # applied to the model-JSON path so the warning fires on real
-    # extractions (not just text re-parses).
+    # same check as notation.parse_finding
     finding_warnings = []
     if component and component not in s.components:
         finding_warnings.append(
@@ -243,9 +163,7 @@ def _parse_finding(raw: dict, spec) -> Finding:
     return finding
 
 
-# ----------------------------------------------------------------------
-# Main extraction function
-# ----------------------------------------------------------------------
+# --- Main extraction ---
 
 def extract_from_image(
     img: Image.Image,
@@ -253,26 +171,11 @@ def extract_from_image(
     model: str,
     extractor: VisionExtractor = None,
 ) -> Extraction:
-    """Run the vision model on a riser photo and return a structured Extraction.
+    """Run the vision model on a riser photo and return an Extraction.
 
-    ``model`` selects which joint type's vision prompt is sent ("HMF"
-    or "FTH"). It is required — callers must pass the project's
-    riser model explicitly. Unknown model names are not an error;
-    they fall back to the HMF prompt with a warning in the returned
-    Extraction so the data is still usable but QA sees the issue.
-
-    Why required: when ``model`` defaulted to "HMF", a caller that
-    forgot to pass anything would silently get HMF behaviour for an
-    FT-H project (no DPG vocabulary, no zone D, wrong sheet template).
-    Requiring an explicit value catches that integration bug at the
-    call site instead of producing incorrect data.
-
-    ``extractor`` is the interface to the vision model (see ``lib/vision.py``).
-    When omitted, a real :class:`VisionModelExtractor` is built from
-    ``api_key``, so existing call sites are unaffected. Tests pass a fake
-    that returns canned model text, which makes everything below the
-    call — fence-stripping, JSON recovery, finding parsing, signature
-    handling — exercisable without the network.
+    `model` ("HMF" or "FTH") is required so an FT-H project can't quietly get
+    the HMF prompt. An unknown name falls back to HMF with a warning.
+    Tests pass a fake `extractor` instead of hitting the network.
     """
     if not model:
         raise ValueError(
@@ -308,21 +211,10 @@ def extract_from_image(
         + parse_warnings
     )
 
-    # ─────────────────────────────────────────────────────────────────
-    # Inspector signature.
-    #
-    # Primary path: the model returns it in the JSON top-level
-    # ``signature`` field (per the prompt instruction).
-    #
-    # Fallback path: if the model put INSP-XX into the findings array
-    # instead, we intercept it here and route it to the signature
-    # field. The "INSP" component code is NEVER a real finding — it's
-    # always a signature.
-    # ─────────────────────────────────────────────────────────────────
+    # Signature should be in the top-level "signature" field, but sometimes
+    # the model puts INSP-XX in findings. INSP is never a real finding.
     raw_signature = data.get("signature")
 
-    # Filter out any INSP findings and harvest their component values
-    # as fallback signature source.
     real_findings = []
     inspector_findings = []
     for f in findings:
@@ -333,13 +225,10 @@ def extract_from_image(
     findings = real_findings
 
     if inspector_findings:
-        # The vision model put the signature in the findings list.
-        # If signature was ALSO at top-level and they disagree, prefer
-        # the top-level one and warn. If signature was missing at
-        # top-level, pull from the first inspector finding's raw_text.
+        # use it if top-level is missing; if both exist and disagree, top-level wins
         from_findings = None
         for f in inspector_findings:
-            # raw_text typically looks like "INSP-DA"; we want "DA"
+            # "INSP-DA" -> "DA"
             candidate = (f.raw_text or "").strip()
             if candidate.upper().startswith("INSP-"):
                 candidate = candidate[5:].strip()
@@ -375,8 +264,7 @@ def extract_from_image(
             "one manually."
         )
 
-    # Check for missing expected components per photo type, using the
-    # spec's expected_components map (per-model: e.g. FT-H Box omits LP).
+    # warn about expected components the model didn't report (per model, e.g. FT-H Box has no LP)
     photo_type = (data.get("photo_type") or "").upper()
     expected = set(spec.expected_components.get(photo_type, frozenset()))
     if expected and findings:
@@ -404,19 +292,16 @@ def extract_from_image(
     )
 
 
-# ----------------------------------------------------------------------
-# Robust JSON parser (handles extra prose, trailing content, etc.)
-# ----------------------------------------------------------------------
+# --- Tolerant JSON parsing (extra prose, trailing junk) ---
 
 def _robust_json_parse(text: str):
     """Parse the model's response tolerantly. Returns (data, warnings)."""
-    # Fast path: strict parse
     try:
         return json.loads(text), []
     except json.JSONDecodeError as e:
         first_error = str(e)
 
-    # Recovery: find first '{' and use raw_decode
+    # try decoding from the first '{'
     decoder = json.JSONDecoder()
     first_brace = text.find("{")
     if first_brace == -1:
@@ -432,7 +317,7 @@ def _robust_json_parse(text: str):
     except json.JSONDecodeError:
         pass
 
-    # Recovery: trim to last '}'
+    # last try: cut at the last '}'
     last_brace = text.rfind("}")
     if last_brace != -1:
         trimmed = text[first_brace:last_brace + 1]

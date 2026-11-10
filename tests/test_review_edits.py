@@ -22,7 +22,7 @@ def _parse(raw):
 
 def test_unchanged_rows_keep_the_saved_finding_after_a_row_is_deleted():
     saved = [_finding("K-3#"), _finding("C-2#"), _finding("H1-3#")]
-    # The first row was deleted: the others moved up one place.
+    # first row deleted, the rest moved up
     findings, warnings = findings_panel.findings_from_rows(saved, ["C-2#", "H1-3#"], _parse)
 
     assert findings == [saved[1], saved[2]]  # the same objects, not re-parsed

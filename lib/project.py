@@ -1,14 +1,4 @@
-"""Load project configuration and joint dictionary from _config.xlsx.
-
-The config file has two sections:
-    Header (rows 1-5): key-value pairs for project metadata
-    Dictionary (row 7+): Short# → Serial Number mapping
-
-Usage:
-    project = load_project("/path/to/Google Drive/Rig_Alpha_2026/_config.xlsx")
-    serial = project.lookup_serial("101")
-    # → "RIS-2019-44603-HMF-A"
-"""
+"""Reads _config.xlsx: project info at the top, then a Short# -> Serial Number table."""
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,7 +9,7 @@ import openpyxl
 
 @dataclass
 class ProjectConfig:
-    """Loaded project configuration."""
+    """A loaded _config.xlsx."""
     config_path: Path
     project_code: str = ""
     riser_model: str = "HMF"
@@ -28,10 +18,10 @@ class ProjectConfig:
     inspectors: list = field(default_factory=list)
     merit_site_id: str = ""
 
-    # Joint dictionary: short_number → serial_number
+    # short number -> serial number
     joint_dict: Dict[str, str] = field(default_factory=dict)
 
-    # Derived: the project root folder (parent of _config.xlsx)
+    # the folder _config.xlsx sits in
     @property
     def project_root(self) -> Path:
         return self.config_path.parent
@@ -45,15 +35,11 @@ class ProjectConfig:
         return self.project_root / "_reports"
 
     def lookup_serial(self, short_number: str) -> Optional[str]:
-        """Look up the full serial number for a short joint number.
-        Returns None if not found.
-        """
+        """Full serial for a short joint number, or None."""
         return self.joint_dict.get(str(short_number).strip())
 
     def lookup_serial_or_warn(self, short_number: str) -> tuple:
-        """Look up serial, return (serial, warning).
-        If not found, returns (short_number, warning_message).
-        """
+        """(serial, None), or (short_number, warning) if it isn't in the dictionary."""
         short = str(short_number).strip()
         serial = self.joint_dict.get(short)
         if serial:
@@ -61,7 +47,7 @@ class ProjectConfig:
         return short, f"Joint '{short}' not found in dictionary"
 
     def validate(self) -> list:
-        """Check config for issues. Returns list of warning strings."""
+        """List of warnings about missing config."""
         warnings = []
         if not self.project_code:
             warnings.append("No project code set")
@@ -74,7 +60,7 @@ class ProjectConfig:
         return warnings
 
 
-# Header row labels (case-insensitive matching)
+# header labels, matched case-insensitively
 _HEADER_KEYS = {
     "project code": "project_code",
     "riser model": "riser_model",
@@ -88,14 +74,7 @@ _HEADER_KEYS = {
 
 
 def load_project(config_path) -> ProjectConfig:
-    """Load a ProjectConfig from a _config.xlsx file.
-
-    Arguments:
-        config_path: path to the _config.xlsx file
-
-    Returns a ProjectConfig with project metadata and joint dictionary.
-    Raises FileNotFoundError if the file doesn't exist.
-    """
+    """Load a _config.xlsx. Raises FileNotFoundError if it's missing."""
     config_path = Path(config_path).resolve()
     if not config_path.exists():
         raise FileNotFoundError(f"Config file not found: {config_path}")
@@ -105,7 +84,7 @@ def load_project(config_path) -> ProjectConfig:
 
     project = ProjectConfig(config_path=config_path)
 
-    # Read header section (scan first 12 rows for key-value pairs)
+    # header: key/value pairs somewhere in the first 12 rows
     for row in range(1, 13):
         label = ws.cell(row=row, column=1).value
         value = ws.cell(row=row, column=2).value
@@ -121,12 +100,11 @@ def load_project(config_path) -> ProjectConfig:
         elif key:
             setattr(project, key, str(value).strip())
 
-    # Find the dictionary header row (looks for "Short#" in column A)
+    # dictionary starts after a "Short#" / "Serial..." header row
     dict_start = None
     for row in range(1, ws.max_row + 1):
         cell_val = ws.cell(row=row, column=1).value
         if cell_val and str(cell_val).strip().lower() in ("short#", "short #", "short"):
-            # Make sure column B also looks like a header
             col_b = ws.cell(row=row, column=2).value
             if col_b and "serial" in str(col_b).strip().lower():
                 dict_start = row
