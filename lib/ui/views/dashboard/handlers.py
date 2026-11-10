@@ -148,6 +148,76 @@ def do_export(ctx: dict, state: AppState) -> None:
     ui.notify(f"Exported {len(rows)} rows", type="positive")
 
 
+async def do_create_joint_folders(ctx: dict, state: AppState) -> None:
+    """Show which joint folders are missing from the project folder, and
+    create them once confirmed. Folders that exist are left alone."""
+    from html import escape
+
+    from ....joint_folders import create_joint_folders, plan_joint_folders
+
+    project = state.project
+    if not project:
+        ui.notify("Load a project first", type="warning")
+        return
+    if not project.joint_dict:
+        ui.notify("The config has no joints (Short# / Serial table)", type="warning")
+        return
+
+    plan = plan_joint_folders(project)
+    if not plan.to_create and not plan.invalid:
+        ui.notify(
+            f"All {len(plan.existing)} joint folders already exist", type="info"
+        )
+        return
+
+    lines = []
+    if plan.to_create:
+        names = ", ".join(escape(n) for n in plan.to_create)
+        lines.append(
+            f"<b>{len(plan.to_create)}</b> to create: "
+            f'<span class="mono">{names}</span>'
+        )
+    if plan.existing:
+        lines.append(f"{len(plan.existing)} already there, left as they are")
+    for name, why in plan.invalid:
+        lines.append(f"Can't create <b>{escape(name)}</b>: {escape(why)}")
+
+    with ui.dialog() as confirm, ui.element("div").classes("panel confirm-card"):
+        ui.html(
+            '<div class="confirm-title">Create joint folders?</div>'
+            '<div class="confirm-body">'
+            f'In <span class="mono">{escape(str(plan.root))}</span>, one folder '
+            "per joint in the config, ready for its photos.<br><br>"
+            + "<br>".join(lines)
+            + "</div>"
+        )
+        with ui.element("div").classes("confirm-actions"):
+            c_cancel = ui.element("button").classes("btn sm")
+            with c_cancel:
+                ui.html("Cancel")
+            if plan.to_create:
+                c_ok = ui.element("button").classes("btn sm positive")
+                with c_ok:
+                    ui.html(f"Create {len(plan.to_create)}")
+                c_ok.on("click", lambda: confirm.submit(True))
+    c_cancel.on("click", lambda: confirm.submit(False))
+    confirm.open()
+    if not await confirm:
+        return
+
+    result = create_joint_folders(project)
+    if result.failed:
+        ui.notify(
+            f"Created {len(result.created)}; failed: "
+            + "; ".join(f"{n} ({e})" for n, e in result.failed),
+            type="negative", multi_line=True,
+        )
+    else:
+        ui.notify(f"Created {len(result.created)} joint folders", type="positive")
+    state.invalidate_all()
+    state.refresh_views()
+
+
 def refresh(ctx: dict, state: AppState) -> None:
     """Recompute rows from disk + push to every UI slot.
 

@@ -142,6 +142,20 @@ def build_dashboard(state: AppState):
                                 ui.html("None", tag='span')
                 ctx["cb_refs"] = cb_refs
 
+                btn_folders = ui.element("button").classes("btn sm")
+                with btn_folders:
+                    ui.html(
+                        '<span style="display:inline-flex;'
+                        'align-items:center;gap:6px;">'
+                        '<svg class="icon" viewBox="0 0 24 24">'
+                        '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8'
+                        'a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
+                        '<line x1="12" y1="11" x2="12" y2="16"/>'
+                        '<line x1="9.5" y1="13.5" x2="14.5" y2="13.5"/></svg>'
+                        'Create joint folders'
+                        '</span>'
+                    )
+
                 btn_export = ui.element("button").classes("btn sm")
                 with btn_export:
                     ui.html(
@@ -161,6 +175,7 @@ def build_dashboard(state: AppState):
     btn_all.on("click", lambda: h.set_all_statuses(ctx, state, True))
     btn_none.on("click", lambda: h.set_all_statuses(ctx, state, False))
     btn_export.on("click", lambda: h.do_export(ctx, state))
+    btn_folders.on("click", lambda: h.do_create_joint_folders(ctx, state))
 
     # JS bridge events for sort + filter input
     ui.on("dash_sort",   lambda e: h.on_sort(ctx, state, e))
