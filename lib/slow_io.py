@@ -38,6 +38,43 @@ def call_with_timeout(fn, *args, timeout: float, what: str = ""):
     return box["result"]
 
 
+def parallel_map(fn, items, workers: int = 4) -> list:
+    """``[fn(item) for item in items]``, several at a time, results in order.
+
+    For reading a joint's photos: Drive fetches them together instead of
+    one after another. Workers are daemon threads, like everything here.
+    ``fn`` should handle its own errors; one that escapes is raised once
+    all items are done.
+    """
+    items = list(items)
+    results: list = [None] * len(items)
+    errors: list = []
+    next_index = [0]
+    lock = threading.Lock()
+
+    def worker():
+        while True:
+            with lock:
+                i = next_index[0]
+                if i >= len(items):
+                    return
+                next_index[0] += 1
+            try:
+                results[i] = fn(items[i])
+            except BaseException as e:
+                errors.append(e)
+
+    threads = [threading.Thread(target=worker, daemon=True, name="read photo")
+               for _ in range(max(1, min(workers, len(items))))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if errors:
+        raise errors[0]
+    return results
+
+
 async def run_with_timeout(fn, *args, timeout: float, what: str = ""):
     """``await``-able :func:`call_with_timeout`, for the app's event loop."""
     loop = asyncio.get_running_loop()

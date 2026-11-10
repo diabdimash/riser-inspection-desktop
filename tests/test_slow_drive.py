@@ -101,3 +101,44 @@ def test_browse_marks_projects_without_opening_every_folder(tmp_path):
     listed = _list_subfolders(tmp_path)
 
     assert [(p.name, is_project) for p, is_project in listed] == [("Other", False), ("Rig A", True)]
+
+
+def test_parallel_map_keeps_the_order_and_runs_together():
+    from lib.slow_io import parallel_map
+
+    def slow_double(n):
+        time.sleep(0.3)
+        return n * 2
+
+    started = time.monotonic()
+    assert parallel_map(slow_double, [1, 2, 3, 4]) == [2, 4, 6, 8]
+    assert time.monotonic() - started < 1  # together, not 4 x 0.3 s
+
+
+def test_parallel_map_passes_on_an_error():
+    from lib.slow_io import parallel_map
+
+    def boom(n):
+        if n == 2:
+            raise ValueError("bad photo")
+        return n
+
+    with pytest.raises(ValueError, match="bad photo"):
+        parallel_map(boom, [1, 2, 3])
+
+
+def test_a_joints_photos_load_in_file_order(tmp_path, monkeypatch):
+    from PIL import Image
+
+    from lib import image_prep
+    from lib.ui.services.extraction import lazy_load_joint_photos
+
+    monkeypatch.setattr(image_prep, "auto_rotate_image", lambda img: img)
+    for name in ("c.jpg", "a.jpg", "b.png"):
+        Image.new("RGB", (8, 8)).save(tmp_path / name)
+    (tmp_path / "broken.jpg").write_bytes(b"not a photo")
+
+    photos = lazy_load_joint_photos(tmp_path)
+
+    assert [p["filename"] for p in photos] == ["a.jpg", "b.png", "broken.jpg", "c.jpg"]
+    assert [p["type"] for p in photos] == ["UNKNOWN", "UNKNOWN", "ERROR", "UNKNOWN"]

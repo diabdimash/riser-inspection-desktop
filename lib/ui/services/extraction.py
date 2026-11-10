@@ -139,7 +139,9 @@ def lazy_load_joint_photos(joint_dir: Path) -> list:
             ".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif"
         )
     ])
-    for pf in photo_files:
+    from ...slow_io import parallel_map
+
+    def load_one(pf):
         photo_warnings = []
         try:
             img = Image.open(str(pf))
@@ -155,21 +157,26 @@ def lazy_load_joint_photos(joint_dir: Path) -> list:
                 photo_warnings.append(
                     "Auto-rotate failed; photo used at original orientation."
                 )
-            photos.append({
+            return {
                 "filename": pf.name,
                 "image": img,
                 "type": "UNKNOWN",
                 "extraction": None,
                 "warnings": photo_warnings,
-            })
+            }
         except Exception as e:
             logger.exception("Could not open %s", pf)
-            photos.append({
+            return {
                 "filename": pf.name,
                 "image": None,
                 "type": "ERROR",
                 "extraction": None,
                 "error": str(e),
                 "warnings": photo_warnings,
-            })
+            }
+
+    # Several at a time: on Google Drive each photo is a download, and the
+    # auto-rotate check is a separate program, so one after another is
+    # needlessly slow.
+    photos.extend(parallel_map(load_one, photo_files))
     return photos

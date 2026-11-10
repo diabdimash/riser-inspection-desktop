@@ -411,17 +411,25 @@ def load_extraction(project, short: str) -> Optional[list]:
         )
 
     joint_dir = project.project_root / short
-    photos = []
-    for pd in data.get("photos", []):
-        img = None
-        img_path = joint_dir / pd["filename"] if joint_dir.is_dir() else None
+    have_dir = joint_dir.is_dir()
+
+    def open_photo(pd):
+        img_path = joint_dir / pd["filename"] if have_dir else None
         if img_path and img_path.exists():
             try:
                 img = Image.open(str(img_path))
                 img.load()
-                img = img.copy()
+                return img.copy()
             except Exception:
                 pass
+        return None
+
+    # Several at a time: on Google Drive each photo is a download.
+    from ...slow_io import parallel_map
+    saved = data.get("photos", [])
+    images = parallel_map(open_photo, saved)
+    photos = []
+    for pd, img in zip(saved, images):
         ex_data = pd.get("extraction")
         extraction = None
         if ex_data:

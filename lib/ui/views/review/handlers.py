@@ -46,6 +46,22 @@ logger = logging.getLogger(__name__)
 _PREVIEW_IMG_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif")
 
 
+def _prepare_for_display(photos: list) -> None:
+    """Encode each photo the way the photo panel shows it, so drawing the
+    page finds it ready (pil_to_src keeps the result on the image)."""
+    from ...services.photo_io import pil_to_src
+    from ....slow_io import parallel_map
+
+    def encode(p):
+        if p.get("image") is not None:
+            try:
+                pil_to_src(p["image"])
+            except Exception:
+                pass  # drawn as before, or shown as missing
+
+    parallel_map(encode, photos)
+
+
 def _append_pending_previews(state: AppState, short: str, js) -> None:
     """Append newly-arrived source photos that aren't in EXTRACT yet as
     preview-only ``pending`` entries on ``js.photos``.
@@ -321,29 +337,17 @@ def wire(state: AppState, ctx: dict):
             render_active()
 
     def select_joint_sync(short: str):
-        """Synchronous joint selection — for auto-select after refresh
-        / bulk extract. Blocks briefly while loading photos."""
+        """Select a joint after a refresh or a bulk run, loading it in the
+        background exactly as a rail click does (see select_joint).
+
+        It used to load the joint's photos right here, on the page's own
+        thread: on Google Drive that held up the whole app after every
+        project load, sometimes long enough for the browser to report the
+        connection lost.
+        """
         if not short:
             return
-        # NB: we deliberately do NOT invalidate the cache here. This path
-        # runs right after a refresh (cache just warmed) or a bulk
-        # extract (which already invalidated + the next read re-warms),
-        # so the entry is fresh. Dropping it here would force a lazy scan
-        # on the UI thread inside render_active — the very thing that can
-        # hang on a slow Drive folder. The async rail-click path does a
-        # proper off-thread re-scan instead (see select_joint).
-        ctx["selected"]["short"] = short
-        ctx["photo_idx"]["value"] = 0
-        ctx["sheet_preview_tab"]["value"] = ""
-        for s, item in ctx["rail_items"].items():
-            if s == short:
-                item.classes(add="active")
-            else:
-                item.classes(remove="active")
-            item.classes(remove="loading")
-        ensure_joint_loaded(state, short)
-        _append_pending_previews(state, short, state.get_joint(short))
-        render_active()
+        ui.timer(0, lambda: select_joint(short), once=True)
 
     async def select_joint(short: str):
         """Async joint selection with loading overlay — for rail clicks."""
@@ -403,6 +407,11 @@ def wire(state: AppState, ctx: dict):
             await run_with_timeout(
                 _append_pending_previews, state, short, js,
                 timeout=30, what=short)
+
+            # Shrink the photos for display here, in the background: done
+            # while drawing the page it held the whole app up for seconds.
+            await run_with_timeout(
+                _prepare_for_display, js.photos, timeout=60, what=short)
 
             render_active()
         except DriveTimeout:

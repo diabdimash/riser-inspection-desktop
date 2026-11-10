@@ -26,6 +26,7 @@ from PIL import Image
 from ...services.reports import write_excel_report
 from ...services.collectors import collect_alerts
 from ...state import AppState
+from ....slow_io import DriveTimeout, run_with_timeout
 
 from .kpi_strip import kpi_strip
 from .alerts_panel import alerts_panel, alerts_panel_empty
@@ -33,6 +34,9 @@ from .activity_panel import activity_panel, activity_panel_empty
 from .reports_list import reports_list_panel
 
 logger = logging.getLogger(__name__)
+
+# How long the Reports tab waits for the project's files.
+REPORTS_SECS = 120
 
 
 def wire(state: AppState, ctx: dict) -> Callable[[], None]:
@@ -54,7 +58,36 @@ def wire(state: AppState, ctx: dict) -> Callable[[], None]:
             ctx["activity_html"].content = activity_panel_empty()
             ctx["reports_list_html"].content = ''
             return
+        # Reading every joint's files can take a long time on Google
+        # Drive. Done in the background: on the page's own thread it held
+        # up the whole app after every load, long enough for the browser
+        # to lose its connection.
+        ui.timer(0, _refresh_from_disk, once=True)
 
+    async def _refresh_from_disk():
+        try:
+            contents = await run_with_timeout(
+                _panels_from_disk, timeout=REPORTS_SECS,
+                what="the project's _output folder")
+        except DriveTimeout:
+            ctx["alerts_html"].content = (
+                '<div class="panel-empty">The project folder did not answer '
+                'in time. Press Refresh to try again.</div>'
+            )
+            return
+        except Exception:
+            logger.exception("Reports refresh failed")
+            ctx["alerts_html"].content = (
+                '<div class="panel-empty">The reports could not be read. '
+                'Press Refresh to try again.</div>'
+            )
+            return
+        for key, html in contents.items():
+            ctx[key].content = html
+
+    def _panels_from_disk() -> dict:
+        """Every Reports panel's HTML, read from the project folder.
+        Runs in a background thread; touches no page elements."""
         alerts = collect_alerts(state)
         c4 = sum(1 for a in alerts if a["condition"] == 4)
         c5 = sum(1 for a in alerts if a["condition"] >= 5)
@@ -81,12 +114,12 @@ def wire(state: AppState, ctx: dict) -> Callable[[], None]:
             except Exception:
                 pass
 
-        ctx["kpi_html"].content = kpi_strip(
-            len(report_files), last_dt, c4, c5
-        )
-        ctx["alerts_html"].content = alerts_panel(alerts)
-        ctx["activity_html"].content = activity_panel(state)
-        ctx["reports_list_html"].content = reports_list_panel(report_files)
+        return {
+            "kpi_html": kpi_strip(len(report_files), last_dt, c4, c5),
+            "alerts_html": alerts_panel(alerts),
+            "activity_html": activity_panel(state),
+            "reports_list_html": reports_list_panel(report_files),
+        }
 
     def generate_report():
         if not state.project:
