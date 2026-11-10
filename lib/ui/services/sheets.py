@@ -31,8 +31,13 @@ from ...output_paths import (
 )
 
 from ..state import ensure_joint_loaded
+from ..state.reconcile import type_issues
 
 logger = logging.getLogger(__name__)
+
+
+class SheetGenerationError(Exception):
+    """The sheets could not be built, or not all of them. The message says why."""
 
 
 def generate_joint_sheets(state, short: str) -> str:
@@ -52,6 +57,15 @@ def generate_joint_sheets(state, short: str) -> str:
     js = ensure_joint_loaded(state, short)
     if not js.photos:
         return "No extraction data."
+
+    # Two photos read as the same type would mean one is silently dropped
+    # and possibly the wrong side's findings fill a sheet: refuse instead.
+    issues = type_issues(js.photos)
+    if issues:
+        raise SheetGenerationError(
+            f"{short}: sheets not built. " + "; ".join(issues)
+            + ". Correct the photo types first."
+        )
 
     model = state.project.riser_model
     ex_map = {}
@@ -136,5 +150,9 @@ def generate_joint_sheets(state, short: str) -> str:
     cache_bus.invalidate(short)
     msg = f"Generated: {', '.join(files)}"
     if errors:
-        msg += f" | Errors: {'; '.join(errors)}"
+        # A sheet that failed is a failure, even if the others were
+        # written: the caller must not report it as done.
+        raise SheetGenerationError(
+            f"{short}: " + (msg + " but " if files else "") + "failed: " + "; ".join(errors)
+        )
     return msg

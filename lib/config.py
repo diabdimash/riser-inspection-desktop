@@ -9,8 +9,11 @@ DEFAULT_CONDITION = 2
 VISION_MODEL = "claude-opus-4-7"
 VISION_MAX_TOKENS = 4000
 
-TEMPLATES_DIR = Path("templates")
-OUTPUT_DIR = Path("filled_sheets")
+# Next to the app, wherever it is started from (a shortcut's "Start in"
+# folder must not decide where the templates are).
+APP_DIR = Path(__file__).resolve().parent.parent
+TEMPLATES_DIR = APP_DIR / "templates"
+OUTPUT_DIR = APP_DIR / "filled_sheets"
 
 # Name of the .env setting that holds the vision API key (see README).
 API_KEY_SETTING = "ANTHROPIC_API_KEY"

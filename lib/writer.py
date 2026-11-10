@@ -11,12 +11,14 @@ files first (break external links, remove stale named ranges) — see the
 README for instructions.
 """
 
-import shutil
+import os
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
 import openpyxl
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
 from .config import TEMPLATES_DIR, OUTPUT_DIR
 from .domain import FillResult
@@ -60,23 +62,37 @@ def write_filled_sheet(
         )
     output_path = out_dir / output_name
 
-    shutil.copy2(template_path, output_path)
-
     # keep_links=False drops external formula references that openpyxl
     # can't roundtrip. If you've cleaned the template (broken all external
     # links via Data > Edit Links > Break Link), this is a harmless no-op.
-    wb = openpyxl.load_workbook(str(output_path), keep_links=False)
+    wb = openpyxl.load_workbook(str(template_path), keep_links=False)
     ws = wb[config["sheet_name"]]
 
     write_errors = []
     for coord, value in fill.cell_values.items():
+        if isinstance(value, str) and ILLEGAL_CHARACTERS_RE.search(value):
+            # Control characters (from a paste or the photo reading) are
+            # not allowed in an xlsx cell: drop them rather than lose the sheet.
+            value = ILLEGAL_CHARACTERS_RE.sub("", value)
+            fill.warnings.append(f"{coord}: removed characters Excel cannot store")
         try:
             ws[coord] = value
-        except (AttributeError, ValueError) as e:
+        except Exception as e:
             write_errors.append(f"{coord}: {e}")
 
-    wb.save(str(output_path))
-    wb.close()
+    # Saved to a temporary file first and moved into place only once the
+    # save has worked: a failure never leaves a blank template, or wipes a
+    # sheet generated earlier, under the real name.
+    fd, tmp_name = tempfile.mkstemp(suffix=".xlsx", dir=out_dir)
+    os.close(fd)
+    try:
+        wb.save(tmp_name)
+        wb.close()
+        os.replace(tmp_name, output_path)
+    except BaseException:
+        if os.path.exists(tmp_name):
+            os.remove(tmp_name)
+        raise
 
     if write_errors:
         fill.warnings.extend(

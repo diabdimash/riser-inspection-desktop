@@ -189,13 +189,19 @@ def _normalize_findings(extraction: Extraction, config: dict, warnings: list, sp
             if lp_cond is not None:
                 if worst_lp_cond is None or lp_cond > worst_lp_cond:
                     worst_lp_cond = lp_cond
+            if getattr(f, "_not_installed", False):
+                # LP-NA: nothing to grade, so no LTP cell is written; the
+                # finding still reaches the notes through the sentinel.
+                lp_transfers.append(("__lp_finding__", f, lp_cond))
+                continue
             # Each clause with damage becomes an LTP transfer
             lp_damage_clauses = [c for c in f.clauses if c.damage]
             if lp_damage_clauses:
                 for clause in lp_damage_clauses:
                     ltp_key = _classify_lp_clause(clause, side, spec.name)
                     zones = clause.zones if clause.zones else ["A", "B", "C"]
-                    lp_transfers.append((ltp_key, zones, clause.condition))
+                    clause_cond = clause.condition if clause.condition is not None else lp_cond
+                    lp_transfers.append((ltp_key, zones, clause_cond))
             else:
                 # LP condition-only: Rule 2 inside LP means all LTP zones
                 lp_transfers.append(("ltp_pit",  ["A","B","C"], lp_cond))
@@ -396,6 +402,10 @@ def _normalize_findings(extraction: Extraction, config: dict, warnings: list, sp
         # uses it to emit the inferred baseline line.
         if getattr(f, "_empty_mt_marker", False):
             normalized._empty_mt_marker = True
+        # Propagate "not installed" (NA): without it the component is
+        # filled as condition 2, fit for service, which it is not.
+        if getattr(f, "_not_installed", False):
+            normalized._not_installed = True
         findings.append(normalized)
 
     return (findings, lp_transfers, worst_lp_cond, ss_transfers,
@@ -914,6 +924,13 @@ def _apply_lp_transfers(f: Finding, comp: dict, cell_values: dict, warnings: lis
             warnings.append(
                 f"MT: LTP sub-field '{ltp_key}' not in this template; "
                 f"LP finding skipped."
+            )
+            continue
+        if lp_cond is None:
+            # No condition could be read for this LP marking: leave the
+            # LTP cells as they are rather than guess (or crash on None).
+            warnings.append(
+                f"MT: LP marking has no condition; {ltp_key} cells left unchanged."
             )
             continue
         available = comp[ltp_key]
