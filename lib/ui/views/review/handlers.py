@@ -32,6 +32,7 @@ from ...state import AppState, save_extraction, ensure_joint_loaded
 from ...services.extraction import lazy_load_joint_photos
 from ...services.sheets import generate_joint_sheets
 from ...services.photo_io import rotate_image
+from ....slow_io import DriveTimeout, run_with_timeout
 from ...services.excel_preview import get_excel_preview
 from ...widgets.stepper import stepper_html as build_stepper_html
 from ...widgets.sheet_preview import sheet_preview_html as build_sheet_preview_html
@@ -367,8 +368,6 @@ def wire(state: AppState, ctx: dict):
         await asyncio.sleep(0.04)
 
         try:
-            loop = asyncio.get_event_loop()
-
             # Re-scan THIS joint on open so it reflects current disk state
             # (a teammate touched files on Drive, etc.) for the joint the
             # user is actually looking at. Done OFF the UI thread and
@@ -376,19 +375,17 @@ def wire(state: AppState, ctx: dict):
             # window), with a timeout so a wedged Drive folder degrades to
             # "use cached data" instead of hanging the open forever.
             try:
-                await asyncio.wait_for(
-                    loop.run_in_executor(None, state.rescan, short),
-                    timeout=15,
-                )
-            except asyncio.TimeoutError:
+                await run_with_timeout(state.rescan, short, timeout=15, what=short)
+            except DriveTimeout:
                 logger.warning(
                     "Re-scan of joint %s timed out (folder slow on "
                     "Drive); using cached data.", short
                 )
 
-            await loop.run_in_executor(
-                None, ensure_joint_loaded, state, short
-            )
+            # Every read of the joint's files has a time limit, so a folder
+            # Drive won't serve ends in a message, not an endless spinner.
+            await run_with_timeout(
+                ensure_joint_loaded, state, short, timeout=30, what=short)
 
             # Lazy load: if the joint isn't extracted and has no
             # in-memory photos yet, read its files + Tesseract-rotate
@@ -396,18 +393,26 @@ def wire(state: AppState, ctx: dict):
             js = state.get_joint(short)
             if (not js.photos and state.project
                     and not state.is_extracted(short)):
-                js.photos = await loop.run_in_executor(
-                    None, lazy_load_joint_photos,
-                    state.project.project_root / short,
-                )
+                js.photos = await run_with_timeout(
+                    lazy_load_joint_photos, state.project.project_root / short,
+                    timeout=90, what=short)
 
             # Surface newly-arrived but not-yet-extracted source photos
             # as preview entries (marked NEW in the filmstrip). Off the
             # UI thread since it reads images from Drive.
-            await loop.run_in_executor(
-                None, _append_pending_previews, state, short, js
-            )
+            await run_with_timeout(
+                _append_pending_previews, state, short, js,
+                timeout=30, what=short)
 
+            render_active()
+        except DriveTimeout:
+            logger.warning("Opening joint %s timed out", short)
+            ui.notify(
+                f"{short}: its photos did not load in time. If the project "
+                f"is on Google Drive, check that Drive is running and online, "
+                f"then click the joint again.",
+                type="warning", multi_line=True,
+            )
             render_active()
         except Exception as e:
             logger.exception("Joint load failed")

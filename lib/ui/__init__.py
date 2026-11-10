@@ -21,6 +21,7 @@ from pathlib import Path
 
 from nicegui import ui
 
+from ..slow_io import DriveTimeout, call_with_timeout
 from .state import AppState
 from .theme import CSS, STATUS_LABELS
 from .views import (
@@ -408,29 +409,26 @@ def _build_ui():
             list_div.clear()
             with list_div:
                 try:
-                    entries = sorted(
-                        cur_path.iterdir(),
-                        key=lambda p: p.name.lower()
-                    )
-                    folders = [e for e in entries
-                               if e.is_dir() and not e.name.startswith('.')]
+                    # Read in the background with a time limit: a folder on
+                    # Google Drive that does not answer must not freeze the
+                    # page (see _list_subfolders).
+                    try:
+                        folders = call_with_timeout(
+                            _list_subfolders, cur_path,
+                            timeout=BROWSE_SECS, what=cur_path_str)
+                    except DriveTimeout:
+                        ui.html(
+                            '<div class="fp-error">This folder did not answer '
+                            'in time. If it is on Google Drive, check that '
+                            'Drive is running, then open it again.</div>'
+                        )
+                        return
                     if not folders:
                         ui.html(
                             '<div class="fp-empty">'
                             'This folder has no subfolders.</div>'
                         )
-                    for entry in folders:
-                        # Detect projects (have a _config.xlsx)
-                        has_config = False
-                        try:
-                            for f in entry.iterdir():
-                                if (f.suffix.lower() == ".xlsx"
-                                        and "config" in f.name.lower()
-                                        and not f.name.startswith("~")):
-                                    has_config = True
-                                    break
-                        except Exception:
-                            pass
+                    for entry, has_config in folders:
 
                         # Filled folder glyph reads better than the
                         # outline at 16px — accent fill for projects,
@@ -596,6 +594,19 @@ def _build_ui():
         notif.message = "Building views…"
         return notif
 
+    def _warn_unscanned():
+        """Say which joints Drive did not answer for, so they are not
+        mistaken for joints with no photos."""
+        missed = list(getattr(state, "_unscanned", []) or [])
+        if not missed:
+            return
+        shown = ", ".join(map(str, missed[:10])) + (" …" if len(missed) > 10 else "")
+        ui.notify(
+            f"{len(missed)} joint folder(s) did not answer in time and show "
+            f"as empty for now: {shown}. Press Refresh to try again.",
+            type="warning", multi_line=True, timeout=0, close_button=True,
+        )
+
     def _update_synced():
         """Refresh the 'Synced HH:MM' hint from the last prime, and flag
         any joints that couldn't be scanned (slow/mid-sync Drive folders)
@@ -630,33 +641,30 @@ def _build_ui():
 
         try:
             from ..project import load_project as _lp
+            from ..slow_io import DriveTimeout, run_with_timeout
             clean = path.strip().strip('"').strip("'").strip()
-            folder = Path(clean)
 
-            if folder.suffix.lower() == ".xlsx" and folder.exists():
-                config_path, folder = folder, folder.parent
-            else:
-                if not folder.exists():
-                    ui.notify(f"Folder not found: {folder}", type="negative")
-                    return
-                config_path = folder / "_config.xlsx"
-                if not config_path.exists():
-                    candidates = [f for f in folder.iterdir()
-                                  if f.suffix.lower() == ".xlsx"
-                                  and "config" in f.name.lower()
-                                  and not f.name.startswith("~")]
-                    if len(candidates) == 1:
-                        config_path = candidates[0]
-                    elif not candidates:
-                        ui.notify(f"No config file in {folder}", type="negative")
-                        return
-                    else:
-                        ui.notify("Multiple config files found", type="negative")
-                        return
-
-            # Run heavy load_project in a thread executor so the UI stays responsive
-            loop = asyncio.get_event_loop()
-            state.project = await loop.run_in_executor(None, _lp, str(config_path))
+            # Off the UI thread and time-limited: a folder on Google Drive
+            # that does not answer must not freeze the page or spin forever.
+            try:
+                config_path = await run_with_timeout(
+                    _find_config, clean, timeout=LOAD_FOLDER_SECS, what=clean)
+                project = await run_with_timeout(
+                    _lp, str(config_path), timeout=LOAD_CONFIG_SECS,
+                    what=str(config_path))
+            except ValueError as e:
+                ui.notify(str(e), type="negative")
+                return
+            except DriveTimeout as e:
+                ui.notify(
+                    f"No answer from {e} in time. If the project is on Google "
+                    f"Drive, check that Drive is running and online, then "
+                    f"press Load again.",
+                    type="negative", multi_line=True, timeout=0,
+                    close_button=True,
+                )
+                return
+            state.project = project
             state.joints = {}
             state.invalidate_all()
 
@@ -676,6 +684,7 @@ def _build_ui():
             _prime_notif.dismiss()
             _update_synced()
             ui.notify("Project loaded", type="positive")
+            _warn_unscanned()
 
         except Exception as e:
             ui.notify(f"Error: {e}", type="negative")
@@ -706,6 +715,7 @@ def _build_ui():
             refresh_reports()
             _update_synced()
             ui.notify("Refreshed from disk", type="positive")
+            _warn_unscanned()
         except Exception as e:
             ui.notify(f"Refresh error: {e}", type="negative")
             logger.exception("Refresh error")
@@ -717,6 +727,62 @@ def _build_ui():
     refresh_btn.on("click", on_refresh_async)
 
     load_btn.on("click", on_load_async)
+
+
+# How long the Browse dialog waits for a folder listing.
+BROWSE_SECS = 15
+
+
+def _list_subfolders(path: Path) -> list:
+    """``[(subfolder, is_project)]`` for the Browse dialog, sorted by name.
+
+    A subfolder is marked as a project when it holds a ``_config.xlsx``.
+    That is one quick check per subfolder: opening every subfolder to look
+    through its files, as this used to, meant hundreds of Drive reads to
+    show one project folder, and a single joint folder Drive would not
+    serve froze the page. A project whose config has another name is
+    still opened the same way; it only lacks the PROJECT tag here.
+    """
+    entries = sorted(path.iterdir(), key=lambda p: p.name.lower())
+    out = []
+    for e in entries:
+        if e.name.startswith(".") or not e.is_dir():
+            continue
+        try:
+            is_project = (e / "_config.xlsx").is_file()
+        except OSError:
+            is_project = False
+        out.append((e, is_project))
+    return out
+
+
+# How long Load waits for the project folder, and for its config file
+# (which Google Drive may have to download first).
+LOAD_FOLDER_SECS = 30
+LOAD_CONFIG_SECS = 60
+
+
+def _find_config(clean: str) -> Path:
+    """The project's config workbook, from the path typed into the bar:
+    the folder's _config.xlsx, its only "*config*.xlsx", or the workbook
+    itself. Raises ValueError with what to tell the user."""
+    folder = Path(clean)
+    if folder.suffix.lower() == ".xlsx" and folder.exists():
+        return folder
+    if not folder.exists():
+        raise ValueError(f"Folder not found: {folder}")
+    config_path = folder / "_config.xlsx"
+    if config_path.exists():
+        return config_path
+    candidates = [f for f in folder.iterdir()
+                  if f.suffix.lower() == ".xlsx"
+                  and "config" in f.name.lower()
+                  and not f.name.startswith("~")]
+    if len(candidates) == 1:
+        return candidates[0]
+    if not candidates:
+        raise ValueError(f"No config file in {folder}")
+    raise ValueError("Multiple config files found")
 
 
 def start_app():

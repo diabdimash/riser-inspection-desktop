@@ -19,15 +19,18 @@ and the legacy flat layout. Either one counts.
 """
 
 from collections import namedtuple
-from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from datetime import datetime
 import logging
+import queue
+import threading
+import time
 from typing import Dict
 
 from .joint_state import JointState
 from .reconcile import complete_from_types, missing_from_types
 from ... import cache_bus
 from ...output_paths import scan_joint_status, scan_joint_detail
+from ...slow_io import DriveTimeout, call_with_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +92,9 @@ class AppState:
     # this many seconds — i.e. every remaining worker is wedged on a
     # folder Google Drive won't serve. We then proceed with placeholders
     # so Load/Refresh never freezes on one bad folder.
-    _PRIME_STALL_SECS = 30
+    _PRIME_STALL_SECS = 30      # no joint answered for this long: stop waiting
+    _PRIME_DEADLINE_SECS = 120  # the whole scan never takes longer than this
+    _ROOT_LIST_SECS = 30        # listing the project folder itself
 
     def get_joint(self, short: str) -> JointState:
         """Return (creating if missing) the JointState for ``short``."""
@@ -240,13 +245,11 @@ class AppState:
         discovered set is remembered for ``known_joints()``.
 
         Resilience: one joint folder that Google Drive can't serve must
-        never freeze Load/Refresh. We consume results as they COMPLETE
-        (not in submit order — the old ``pool.map`` froze the progress
-        counter at the first slow joint while later workers sat finished),
-        and if the pool makes zero progress for ``_PRIME_STALL_SECS`` we
-        stop waiting, seed safe placeholders for the stragglers, and let
-        the UI proceed. Abandoned workers are NOT joined (shutdown
-        ``wait=False``), so a wedged Drive call can't block the load.
+        never freeze Load/Refresh. Results are taken as they complete; if
+        none arrives for ``_PRIME_STALL_SECS``, or the whole scan passes
+        ``_PRIME_DEADLINE_SECS``, we stop waiting, seed placeholders for
+        the joints not scanned (listed in ``_unscanned``) and let the UI
+        proceed. The project folder listing has its own time limit.
         """
         if not self.project:
             return
@@ -256,51 +259,75 @@ class AppState:
         if shorts is None:
             from ...scanner import list_joint_folder_names
             names = set(self.project.joint_dict.keys())
-            names.update(list_joint_folder_names(root))
+            try:
+                names.update(call_with_timeout(
+                    list_joint_folder_names, root,
+                    timeout=self._ROOT_LIST_SECS, what="project folder",
+                ))
+            except DriveTimeout:
+                # The project folder itself is not answering: work from the
+                # config's joints; folders not in the config show up after
+                # the next Refresh.
+                logger.warning("prime: listing %s timed out", root)
             shorts = sorted(names)
             self._known_shorts = shorts
 
         self._prime_total = len(shorts)
         self._prime_done = 0
+        self._unscanned = []
         if not shorts:
+            self._primed_at = datetime.now()
             return
 
-        def _scan(short):
-            return short, scan_joint_detail(out, root, short)
+        # Daemon worker threads take joints off a shared list and report
+        # each result as it completes. We stop waiting when nothing has
+        # finished for _PRIME_STALL_SECS (every remaining worker is stuck on
+        # a folder Drive won't serve) or after _PRIME_DEADLINE_SECS overall
+        # (Drive answering, but too slowly to wait for). Workers still busy
+        # are left behind: they start no new joints, and as daemons they
+        # cannot hold up the app or keep it from closing.
+        todo = list(shorts)
+        lock = threading.Lock()
+        stop = threading.Event()
+        results: "queue.Queue" = queue.Queue()
 
-        workers = min(32, max(4, len(shorts)))
-        pool = ThreadPoolExecutor(max_workers=workers)
-        fut_to_short = {pool.submit(_scan, s): s for s in shorts}
-        pending = set(fut_to_short)
+        def worker():
+            while not stop.is_set():
+                with lock:
+                    if not todo:
+                        return
+                    short = todo.pop(0)
+                try:
+                    rec = scan_joint_detail(out, root, short)
+                except Exception:
+                    rec = dict(self._EMPTY_DETAIL)
+                results.put((short, rec))
+
+        for _ in range(min(32, max(4, len(shorts)))):
+            threading.Thread(target=worker, daemon=True, name="scan joint").start()
+
+        deadline = time.monotonic() + self._PRIME_DEADLINE_SECS
+        scanned = set()
         try:
-            while pending:
-                done, pending = wait(
-                    pending, timeout=self._PRIME_STALL_SECS,
-                    return_when=FIRST_COMPLETED,
-                )
-                if not done:
-                    # No joint finished within the stall window — every
-                    # remaining worker is wedged on a folder Drive won't
-                    # serve. Give up on them (handled by the placeholder
-                    # pass below) rather than hang forever.
+            while self._prime_done < len(shorts):
+                left = deadline - time.monotonic()
+                if left <= 0:
                     break
-                for fut in done:
-                    short = fut_to_short[fut]
-                    try:
-                        _s, rec = fut.result()
-                    except Exception:
-                        rec = dict(self._EMPTY_DETAIL)
-                    self._apply_detail(short, rec)
-                    self._prime_done += 1
+                try:
+                    short, rec = results.get(timeout=min(left, self._PRIME_STALL_SECS))
+                except queue.Empty:
+                    break
+                self._apply_detail(short, rec)
+                scanned.add(short)
+                self._prime_done += 1
         finally:
-            # Don't wait on wedged scans; cancel any not-yet-started.
-            pool.shutdown(wait=False, cancel_futures=True)
+            stop.set()
 
-        # Safe placeholder for every joint we didn't actually scan
-        # (cancelled or abandoned on a stall) so the cache-backed views
-        # read RAM and never trigger a synchronous, possibly-hanging scan
-        # for it. A later Refresh fills it in for real.
-        unscanned = [s for s in shorts if s not in self._cache]
+        # Safe placeholder for every joint we didn't actually scan, so the
+        # cache-backed views read RAM and never trigger a synchronous,
+        # possibly-hanging scan for it. Listed in _unscanned so the app can
+        # say which joints Drive did not answer for; Refresh tries again.
+        unscanned = [s for s in shorts if s not in scanned]
         for short in unscanned:
             self._apply_detail(short, dict(self._EMPTY_DETAIL))
         self._unscanned = unscanned
