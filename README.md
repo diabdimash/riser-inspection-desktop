@@ -6,24 +6,25 @@ Runs on your own computer and opens in the browser.
 
 ## Setting it up (once)
 
-1. Install Python (tested with 3.13).
-2. In this folder run:
-
-       pip install -r requirements.txt
-
-3. Make a file called `.env` in this folder with the vision API key in it:
+1. Install Python from python.org (tested with 3.13). Tick "Add python.exe
+   to PATH" in the installer.
+2. Make a file called `.env` in this folder with the vision API key in it:
 
        ANTHROPIC_API_KEY=your-key-here
 
    Never share or commit this file.
-4. Optional: install Tesseract OCR. With it the app turns sideways photos
+3. Optional: install Tesseract OCR. With it the app turns sideways photos
    upright before reading them. Without it photos are read as they are.
 
 ## Starting it
 
-    python app.py
+Double-click `Start.bat`. The first time it sets itself up, which takes a
+few minutes; after that it starts straight away. The app opens in the
+browser (if not, go to http://localhost:7860). Keep the black window open
+while you work, closing it stops the app.
 
-Then open http://localhost:7860 in the browser.
+Without `Start.bat`: `pip install -r requirements.txt` once, then
+`python app.py`.
 
 ## The project folder
 
@@ -91,6 +92,12 @@ The first shows what would be created, the second creates it.
   straight away), then generate again.
 - **"Sheets older than the findings".** Generate the sheets again, then
   upload.
+- **Loading is slow, or some joints show as empty with a "did not answer in
+  time" message.** The project is on Google Drive and Drive hasn't fetched
+  those folders yet. The app stops waiting after a while instead of hanging.
+  Make sure Drive is running and online, then press Refresh. For a project
+  you work on a lot, right-click its folder in File Explorer and choose
+  Offline access → Available offline, so Drive keeps a copy on the computer.
 
 ## Tests
 
