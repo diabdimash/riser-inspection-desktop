@@ -1,107 +1,174 @@
 # Riser inspection app
 
-Reads the inspector's paint markings off riser joint photos, fills in the
-BOX, PIN and MAIN TUBE inspection sheets, and uploads them to Merit.
-Runs on your own computer and opens in the browser.
+Reads the paint markings off riser joint photos, fills in the BOX, PIN and
+MAIN TUBE inspection sheets, and uploads them to Merit. It runs on your own
+computer and opens in the browser.
 
-## Setting it up (once)
+## Setting it up
 
-1. Install Python from python.org (tested with 3.13). Tick "Add python.exe
-   to PATH" in the installer.
-2. Install Tesseract OCR. It is required: the app uses it to turn each photo
-   the right way up before reading it, and a sideways photo gets misread.
-   Use the Windows installer from https://github.com/UB-Mannheim/tesseract/wiki
-   and keep the default folder (`C:\Program Files\Tesseract-OCR`); the app
-   finds it there. `Start.bat` and the app both warn you if it's missing.
-3. Make a file called `.env` in this folder with the vision API key in it:
+You only do this once per computer.
+
+1. Install Python from python.org (we use 3.13). Tick "Add python.exe to
+   PATH" in the installer.
+2. Install Tesseract OCR. The app needs it to turn photos the right way up
+   before reading them; without it sideways photos get misread.
+   Easiest is to run this in PowerShell:
+
+       winget install -e --id UB-Mannheim.TesseractOCR
+
+   Or download the 64-bit installer from
+   https://github.com/UB-Mannheim/tesseract/wiki and keep the default folder
+   (`C:\Program Files\Tesseract-OCR`). The app finds it there.
+3. Put a file called `.env` in the app folder with the vision API key:
 
        ANTHROPIC_API_KEY=your-key-here
 
-   Never share or commit this file.
+   Ask whoever manages the app for the key. Don't share this file, email it
+   or put it on GitHub (it's already excluded from git).
 
-## Starting it
+## Starting and stopping
 
-Double-click `Start.bat`. The first time it sets itself up, which takes a
-few minutes; after that it starts straight away. The app opens in the
-browser (if not, go to http://localhost:7860). Keep the black window open
-while you work, closing it stops the app.
+Double-click `Start.bat`. The first time it installs what the app needs,
+which takes a few minutes. After that it starts straight away and opens in
+the browser (if it doesn't, go to http://localhost:7860).
 
-Without `Start.bat`: `pip install -r requirements.txt` once, then
-`python app.py`.
+Leave the black window open while you work. Closing it stops the app.
 
-## The project folder
+If Tesseract or the `.env` file is missing, Start.bat tells you before the
+app starts.
 
-One folder per rig/project, with the config workbook and one folder per joint:
+## Project folder
+
+Each rig/project has one folder. In it goes a config workbook and one
+folder per joint with that joint's photos:
 
     Rig A 2026/
         _config.xlsx
         101/
-            IMG_0001.jpg   (BOX)
-            IMG_0002.jpg   (PIN)
-            IMG_0003.jpg   (RH BOX)
-            IMG_0004.jpg   (RH PIN)
+            P4270001.JPG
+            P4270002.JPG
+            ...
         102/
         ...
 
-`_config.xlsx` has the project details at the top (Project code, Riser
-model HMF or FT-H, Client, Rig, Inspectors, Merit site id; label in column
-A, value in column B) and below that a table with the headings `Short#` and
-`Serial Number`: one row per joint.
+The folder can be on Google Drive. If it is, right-click it and choose
+Offline access > Available offline, otherwise loading is slow.
 
-The app works out which photo is which from the marking painted on the
-joint, so file names don't matter. Each joint needs its four photos.
+### The config workbook (_config.xlsx)
 
-The app writes its own files into the project folder: `_output` (one
-folder per joint with the sheets) and `_reports`. Don't rename these.
+At the top, label in column A, value in column B:
+
+| Label         | Example         |
+|---------------|-----------------|
+| Project code  | 022-026-ABC     |
+| Riser model   | HMF or FT-H     |
+| Client        | Client name     |
+| Rig           | Rig name        |
+| Inspectors    | DA, ES          |
+| Merit site id | from Merit      |
+
+Below that, a table with the headings `Short#` and `Serial Number`, one row
+per joint. The joint folders are named after the Short# column, exactly as
+written there. Riser model decides which sheet templates and notation rules
+are used, so get it right before reading any photos.
+
+### Photos
+
+Each joint needs four photos: BOX, PIN, RH BOX and RH PIN. File names don't
+matter, the app reads the type from the marking painted on the joint. The
+inspector signs with INSP- and their initials (INSP-DA), which the app
+looks up in the inspector list below.
 
 ## Day to day
 
 1. Paste the project folder path at the top and press **Load**.
-2. If the joint folders don't exist yet: **Dashboard → Create joint
-   folders**. It shows what it will make first and never touches folders
-   that are already there.
+2. New project? **Dashboard > Create joint folders** makes a folder for
+   every joint in the config. It shows you the list first and never touches
+   folders that are already there.
 3. Copy each joint's photos into its folder.
-4. **Review** tab: tick the joints, **Auto-rotate selected**, flick through
-   to check the photos are the right way up, then **Extract selected**.
-   Joints already read only have their new photos read.
-5. Check each photo's findings against the photo. Fix the text and press
-   **Save**. Unsaved changes are kept if you move to another photo, but
-   are lost if you close the app.
-6. **Generate sheets**. If you change findings afterwards, generate
-   again, otherwise the upload will refuse that joint.
-7. **Upload** tab: log in to Merit, tick the joints, **Upload selected**.
+4. **Review** tab: tick the joints, press **Auto-rotate selected**, check
+   the photos are the right way up (fix any with the rotate buttons), then
+   **Extract selected**. Joints that were already read only get their new
+   photos read.
+5. Go through each photo's findings and compare them with the photo. Fix
+   the text where it's wrong and press **Save**.
+6. **Generate sheets**. If you change findings afterwards, generate again,
+   otherwise the upload refuses that joint.
+7. **Upload** tab: log in with your Merit account, tick the joints and press
+   **Upload selected**.
 
-The sheets are in `_output/<joint>/spreadsheets/`. Edits you make to them
-in Excel are what gets uploaded.
+The sheets end up in `_output/<joint>/spreadsheets/` inside the project
+folder. If you edit a sheet in Excel, your edits are what gets uploaded.
 
-## Creating joint folders without the app
+Other tabs:
 
-    python make_joint_folders.py "C:\path\to\Rig A 2026\_config.xlsx"
-    python make_joint_folders.py "C:\path\to\Rig A 2026\_config.xlsx" --apply
+- **Dashboard**: where every joint is at. Export CSV gives you the list.
+- **Reports**: condition 4 and 5 findings across the project, and the daily
+  Excel report (saved in the project's `_reports` folder).
+- **Single Photo**: read one photo or one joint without loading a project.
+  Handy for checking a photo quickly.
 
-The first shows what would be created, the second creates it.
+## Merit
+
+There is no test version of Merit. Every upload creates a real inspection
+the client can see, so only upload joints you've checked.
+
+The app won't upload the same joint twice. If you really need to:
+
+- Delete `_output/<joint>/technical/MERIT_<joint>.json` and upload again.
+  This creates a new inspection, so remove the old one in Merit.
+- If a joint shows "Unfinished earlier upload", an upload created the
+  inspection in Merit but didn't finish. Check it in Merit first, then
+  delete `_output/<joint>/technical/MERIT_<joint>.pending.json` and upload
+  again.
+
+## Inspector list
+
+Signatures are matched against `lib/inspectors.json`. A signature that
+isn't in the list shows a warning on the photo. To add someone, open the
+file in a text editor and add a line with their initials and full name:
+
+    {
+      "DA": {"name": "Di Abdimash", "active": true},
+      "ES": {"name": "Eduardo Henrique Goncalves Dos Santos", "active": true},
+      "JD": {"name": "John Doe", "active": true}
+    }
+
+- Initials in capitals, exactly as they paint them after INSP-.
+- Every line except the last needs a comma at the end.
+- When someone leaves, set `"active": false` instead of deleting them, so
+  their old signatures still show their name.
+- Restart the app after editing.
+
+If you use git, commit the change so everyone gets it.
 
 ## When something goes wrong
 
-- **A joint shows "Unfinished earlier upload".** An upload created the
-  inspection in Merit but didn't finish saving it. Look the joint up in
-  Merit first. Then delete `_output/<joint>/technical/MERIT_<joint>.pending.json`
-  and upload again.
-- **You need to upload a joint again.** Delete
-  `_output/<joint>/technical/MERIT_<joint>.json`. This creates a new
-  inspection in Merit, so remove the old one there.
-- **"Sheets not built: 2 photos detected as BOX".** Two photos were read as
+- **"Sheets not built: 2 photos detected as BOX"**: two photos were read as
   the same type. In Review, change the type of the wrong photo (it saves
-  straight away), then generate again.
-- **"Sheets older than the findings".** Generate the sheets again, then
+  straight away) and generate again.
+- **"Sheets older than the findings"**: generate the sheets again, then
   upload.
 - **Loading is slow, or some joints show as empty with a "did not answer in
-  time" message.** The project is on Google Drive and Drive hasn't fetched
-  those folders yet. The app stops waiting after a while instead of hanging.
-  Make sure Drive is running and online, then press Refresh. For a project
-  you work on a lot, right-click its folder in File Explorer and choose
-  Offline access → Available offline, so Drive keeps a copy on the computer.
+  time" message**: Google Drive hasn't fetched those folders yet. Make sure
+  Drive is running and the folder is available offline, then press Refresh.
+- **Photos are sideways**: check Tesseract is installed (step 2 of setup)
+  and restart the app. You can always turn a photo with the rotate buttons
+  in Review.
+- **"No vision API key is set"**: the `.env` file is missing or the key
+  line is wrong.
 
-## Tests
+## Updating the app
 
-    python -m pytest
+Get the latest version from GitHub (`git pull`, or download it again and
+keep your `.env`). Start.bat installs any new packages on the next start.
+
+## For developers
+
+- Package versions are pinned in `requirements.txt`. Change one at a time
+  and run the tests.
+- Tests: `.venv\Scripts\python.exe -m pytest`
+- `make_joint_folders.py "path\to\_config.xlsx"` does the same as the
+  Create joint folders button from the command line (add `--apply` to
+  actually create them).
+- `lib/ui/ARCHITECTURE.md` has a map of the UI code.
