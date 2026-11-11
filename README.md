@@ -4,6 +4,78 @@ Reads the paint markings off riser joint photos, fills in the BOX, PIN and
 MAIN TUBE inspection sheets, and uploads them to Merit. It runs on your own
 computer and opens in the browser.
 
+## How it works
+
+After an inspection each joint has its findings painted on it in marker,
+for example `K-3# Pit SG OW A,B`, and someone photographs the box end, the
+pin end and the riser hardware on each side (four photos). The app turns
+those photos into finished inspection sheets:
+
+1. **Load.** The app reads the project's `_config.xlsx` (project details and
+   the list of joints with their serial numbers) and looks at each joint's
+   folder to see how far it has got.
+2. **Rotate.** Tesseract OCR looks for words that are always painted on a
+   joint (BOX, PIN, H1, MT and so on) at four angles and turns the photo the
+   right way up. You can also rotate by hand.
+3. **Read.** Each photo goes to the vision model together with a description
+   of the marking notation for that riser model. It sends back what it can
+   read: the photo type (BOX, PIN, RH BOX, RH PIN), the joint number painted
+   on it, whether the RFID tag is there, the inspector's initials and every
+   finding exactly as written. The app then parses each finding against the
+   notation rules and flags anything odd (unknown component, a location that
+   doesn't exist on that side, a signature it doesn't know). The result is
+   saved per joint, so photos are only read again if they change.
+4. **Review.** A person goes through each photo next to its findings and
+   corrects anything misread. This is the important step: the vision model
+   is good but not perfect, and handwriting on a riser is hard to read.
+5. **Generate.** The findings are turned into cell values and written into
+   copies of the Excel templates in `templates/`, one per side plus the main
+   tube. The fill follows the notation standard: a component that isn't
+   mentioned gets 5 and "not inspected", a component with no damage gets its
+   condition everywhere, damage only raises the zones it names, and the worst
+   condition wins where clauses overlap. The RH photos are merged into the
+   BOX and PIN sheets. Next to the sheets the app writes a trace page
+   (`TRACE_<joint>.html`) that shows where every value came from.
+6. **Upload.** The values are read back from the Excel files, so anything
+   you changed in Excel is included. The app finds the riser in Merit by its
+   serial number on the project's Merit site, creates a new inspection, fills
+   it and saves it. A marker file then stops the same joint being uploaded
+   twice.
+
+Joints move through these stages on the Dashboard: Not started (no photos),
+Incomplete (some photos missing), Ready, Extracted, Sheets ready, Uploaded.
+
+The two riser models are HMF and FT-H. They use the same notation with small
+differences (FT-H has extra locations and a Seal Sub section on the pin), and
+each has its own three templates.
+
+## Reading the markings
+
+Quick reference for the notation the app understands. The full rules are in
+the HMF and FT-H notation standard documents.
+
+    K-3# Pit SG OW A,B; 2# Cor TB C
+    | |  |   |  |  |    | next clause: condition 2, corrosion, through bore, zone C
+    | |  |   |  |  | zones
+    | |  |   |  | wall: OW outer, IW inner
+    | |  |   | location: SG seal groove, TB through bore, LE lead edge
+    | |  | damage
+    | | condition
+    | component
+
+- **Conditions:** 0 missing, 1 none, 2 slight, 3 moderate (all fit for use),
+  4 significant (repair onboard), 5 severe (fail, shore repair). `NA` means
+  the component isn't fitted.
+- **Components:** MT main tube, H1/H2 hydraulic lines, C choke, K kill, B
+  booster, LP lifting tool profile, FL flange, RH riser hardware, plus the RH
+  parts TI threaded inserts, RW retaining washer, SL spirolox, ARK
+  anti-rotation key, TC thrust collar, LC locking collar (old name AS), AC aux
+  line clamp, BM buoyancy module, EC external coating.
+- **Damage:** Pit pitting, Cor corrosion, MD mechanical damage, GS galling and
+  scoring, Scor scoring, Gal galling, TD thread damage (pin only), HP heavy
+  polishing, REPLACE.
+- **Signature:** `INSP-DA` means inspector DA (see the inspector list).
+
 ## Setting it up
 
 You only do this once per computer.
@@ -125,8 +197,20 @@ The app won't upload the same joint twice. If you really need to:
 ## Inspector list
 
 Signatures are matched against `lib/inspectors.json`. A signature that
-isn't in the list shows a warning on the photo. To add someone, open the
-file in a text editor and add a line with their initials and full name:
+isn't in the list shows a warning on the photo. The list at the moment:
+
+| Initials | Name                                  |
+|----------|---------------------------------------|
+| DA       | Di Abdimash                           |
+| LS       | Luke Paul Swanevelder                 |
+| JDV      | Jan Daniel Verster Swanepoel          |
+| JHO      | Jhony Hidalgo Ortega                  |
+| CR       | Calvin Matthew Rowley                 |
+| MM       | Marius Mostert                        |
+| ES       | Eduardo Henrique Goncalves Dos Santos |
+
+To add someone, open the file in a text editor and add a line with their
+initials and full name:
 
     {
       "DA": {"name": "Di Abdimash", "active": true},
@@ -164,6 +248,37 @@ Get the latest version from GitHub (`git pull`, or download it again and
 keep your `.env`). Start.bat installs any new packages on the next start.
 
 ## For developers
+
+Where things live:
+
+    app.py               starts the app
+    Start.bat            sets up and starts the app on Windows
+    make_joint_folders.py
+    templates/           blank Excel templates (HMF_BOX.xlsx, FTH_PIN.xlsx, ...)
+    lib/
+      project.py         reads _config.xlsx
+      image_prep.py      Tesseract rotation
+      vision.py          sends a photo to the vision model
+      extraction.py      turns the model's answer into findings
+      notation.py        parses and describes the marking notation
+      models/            vocabulary and vision prompt per riser model (hmf.py, fth.py)
+      sheet_configs/     which cell each value goes in, per template;
+                         routing/ decides which damage goes to which sub-field
+      fill.py            findings to cell values (the notation rules)
+      writer.py          writes the Excel files and reads them back
+      joint.py           builds all sheets for one joint
+      merit/             Merit login, API calls and the upload payload
+      inspectors.json    the inspector list
+      output_paths.py, scanner.py, status.py
+                         joint folders, output folders and joint status
+      slow_io.py         time limits for slow Google Drive folders
+      ui/                the screens (see lib/ui/ARCHITECTURE.md)
+    tests/
+
+Saved per joint, in `_output/<joint>/` inside the project folder:
+`spreadsheets/` has the three sheets and the trace page, `technical/` has
+`EXTRACT_<joint>.json` (what was read and corrected), `MERIT_<joint>.json`
+(proof of upload) and the trace in Markdown.
 
 - Package versions are pinned in `requirements.txt`. Change one at a time
   and run the tests.
