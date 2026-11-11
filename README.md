@@ -51,30 +51,12 @@ each has its own three templates.
 
 ## Reading the markings
 
-Quick reference for the notation the app understands. The full rules are in
-the HMF and FT-H notation standard documents.
+The app follows the HMF and FT-H notation standards. The full rules are in
+those documents on Google Drive; this is just to give you the idea:
 
-    K-3# Pit SG OW A,B; 2# Cor TB C
-    | |  |   |  |  |    | next clause: condition 2, corrosion, through bore, zone C
-    | |  |   |  |  | zones
-    | |  |   |  | wall: OW outer, IW inner
-    | |  |   | location: SG seal groove, TB through bore, LE lead edge
-    | |  | damage
-    | | condition
-    | component
+    K-3# Pit SG OW A,B
 
-- **Conditions:** 0 missing, 1 none, 2 slight, 3 moderate (all fit for use),
-  4 significant (repair onboard), 5 severe (fail, shore repair). `NA` means
-  the component isn't fitted.
-- **Components:** MT main tube, H1/H2 hydraulic lines, C choke, K kill, B
-  booster, LP lifting tool profile, FL flange, RH riser hardware, plus the RH
-  parts TI threaded inserts, RW retaining washer, SL spirolox, ARK
-  anti-rotation key, TC thrust collar, LC locking collar (old name AS), AC aux
-  line clamp, BM buoyancy module, EC external coating.
-- **Damage:** Pit pitting, Cor corrosion, MD mechanical damage, GS galling and
-  scoring, Scor scoring, Gal galling, TD thread damage (pin only), HP heavy
-  polishing, REPLACE.
-- **Signature:** `INSP-DA` means inspector DA (see the inspector list).
+Kill line, condition 3, pitting in the seal groove, outer wall, zones A and B.
 
 ## Setting it up
 
@@ -136,7 +118,7 @@ At the top, label in column A, value in column B:
 | Riser model   | HMF or FT-H     |
 | Client        | Client name     |
 | Rig           | Rig name        |
-| Inspectors    | DA, ES          |
+| Inspectors    | AB, JD          |
 | Merit site id | from Merit      |
 
 Below that, a table with the headings `Short#` and `Serial Number`, one row
@@ -148,7 +130,7 @@ are used, so get it right before reading any photos.
 
 Each joint needs four photos: BOX, PIN, RH BOX and RH PIN. File names don't
 matter, the app reads the type from the marking painted on the joint. The
-inspector signs with INSP- and their initials (INSP-DA), which the app
+inspector signs with INSP- and their initials (INSP-AB), which the app
 looks up in the inspector list below.
 
 ## Day to day
@@ -197,24 +179,14 @@ The app won't upload the same joint twice. If you really need to:
 ## Inspector list
 
 Signatures are matched against `lib/inspectors.json`. A signature that
-isn't in the list shows a warning on the photo. The list at the moment:
-
-| Initials | Name                                  |
-|----------|---------------------------------------|
-| DA       | Di Abdimash                           |
-| LS       | Luke Paul Swanevelder                 |
-| JDV      | Jan Daniel Verster Swanepoel          |
-| JHO      | Jhony Hidalgo Ortega                  |
-| CR       | Calvin Matthew Rowley                 |
-| MM       | Marius Mostert                        |
-| ES       | Eduardo Henrique Goncalves Dos Santos |
+isn't in the list shows a warning on the photo.
 
 To add someone, open the file in a text editor and add a line with their
 initials and full name:
 
     {
-      "DA": {"name": "Di Abdimash", "active": true},
-      "ES": {"name": "Eduardo Henrique Goncalves Dos Santos", "active": true},
+      "AB": {"name": "Alex Brown", "active": true},
+      "CD": {"name": "Chris Davis", "active": false},
       "JD": {"name": "John Doe", "active": true}
     }
 
